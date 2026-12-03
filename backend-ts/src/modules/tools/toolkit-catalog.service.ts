@@ -1,3 +1,4 @@
+// Copyright (c) 2026 Building Blocks (kinethefeng). All rights reserved.
 import { Injectable, Logger } from "@nestjs/common";
 import { PluginManager } from "../plugins/plugin.manager";
 import { PromptCollector } from "../plugins/prompt-collector.service";

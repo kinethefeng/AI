@@ -1,3 +1,4 @@
+// Copyright (c) 2026 Building Blocks (kinethefeng). All rights reserved.
 /**
  * 会话 LLM 请求组装器（无状态纯组装）
  *

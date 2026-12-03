@@ -1,3 +1,4 @@
+// Copyright (c) 2026 Building Blocks (kinethefeng). All rights reserved.
 /**
  * Codex(ChatGPT CLI / Codex Desktop) rollout 日志只读 reader。
  *

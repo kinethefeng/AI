@@ -1,3 +1,4 @@
+// Copyright (c) 2026 Building Blocks (kinethefeng). All rights reserved.
 import { ModelConfig } from './types/provider.types';
 import {
   ConfigFragments,

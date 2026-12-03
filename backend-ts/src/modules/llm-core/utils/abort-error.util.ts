@@ -1,3 +1,4 @@
+// Copyright (c) 2026 Building Blocks (kinethefeng). All rights reserved.
 /**
  * 创建一个 name=AbortError 的标准中止错误。
  *

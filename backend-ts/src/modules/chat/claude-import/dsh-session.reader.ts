@@ -1,3 +1,4 @@
+// Copyright (c) 2026 Building Blocks (kinethefeng). All rights reserved.
 /**
  * DSH(deepseek-harness)会话日志只读 reader。
  *

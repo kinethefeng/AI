@@ -1,3 +1,4 @@
+// Copyright (c) 2026 Building Blocks (kinethefeng). All rights reserved.
 import { LLMCompletionParams, StreamChunk } from "../types/llm.types";
 import { ProviderConfig, ConnectionTestResult, RemoteModel } from "../types/provider.types";
 

@@ -1,3 +1,4 @@
+// Copyright (c) 2026 Building Blocks (kinethefeng). All rights reserved.
 import { Inject, Injectable } from '@nestjs/common';
 import { ISessionContext } from './session-context';
 import { JsonlSessionContextFactory } from './jsonl-session-context.factory';

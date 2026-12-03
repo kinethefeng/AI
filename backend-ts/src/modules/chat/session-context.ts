@@ -1,3 +1,4 @@
+// Copyright (c) 2026 Building Blocks (kinethefeng). All rights reserved.
 import { TokenBreakdown, TurnFinish } from "./interfaces";
 import type { Message, FileRef } from "../../common/types/conversation.types";
 import type { RuntimeProviderConfig } from "../llm-core/utils/provider-runtime.util";

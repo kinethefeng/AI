@@ -1,3 +1,4 @@
+// Copyright (c) 2026 Building Blocks (kinethefeng). All rights reserved.
 /**
  * 测试用的存储组合件：把 SQLite 的三个驱动拼成一个「旧 SessionMetaStore 形状」的对象。
  *

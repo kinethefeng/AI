@@ -1,3 +1,4 @@
+// Copyright (c) 2026 Building Blocks (kinethefeng). All rights reserved.
 import { findModelPreset } from '../model-preset-library';
 import {
   ModelThinkingDeclaration,

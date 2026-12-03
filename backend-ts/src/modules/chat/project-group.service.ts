@@ -1,3 +1,4 @@
+// Copyright (c) 2026 Building Blocks (kinethefeng). All rights reserved.
 import { Inject, HttpException, HttpStatus, Injectable, Logger } from '@nestjs/common';
 import * as fs from "fs";
 import * as path from "path";

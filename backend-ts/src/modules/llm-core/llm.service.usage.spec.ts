@@ -1,3 +1,4 @@
+// Copyright (c) 2026 Building Blocks (kinethefeng). All rights reserved.
 import { LLMService } from "./llm.service";
 import type { LLMCompletionResult, StreamChunk } from "./types/llm.types";
 

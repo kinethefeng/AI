@@ -1,3 +1,4 @@
+// Copyright (c) 2026 Building Blocks (kinethefeng). All rights reserved.
 import { BadRequestException } from "@nestjs/common";
 import { mintPlanModeEpoch } from "../../../common/utils/plan-mode-epoch.util";
 import {

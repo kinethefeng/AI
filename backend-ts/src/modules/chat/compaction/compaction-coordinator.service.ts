@@ -1,3 +1,4 @@
+// Copyright (c) 2026 Building Blocks (kinethefeng). All rights reserved.
 /**
  * 压缩协调器（对齐 deepseek-harness：agent 循环零压缩逻辑，能力插件订阅钩子）
  *

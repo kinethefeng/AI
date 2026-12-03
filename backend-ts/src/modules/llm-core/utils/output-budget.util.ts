@@ -1,3 +1,4 @@
+// Copyright (c) 2026 Building Blocks (kinethefeng). All rights reserved.
 /**
  * 主请求输出预算 preflight（对齐 zcode model-token-limits.ts）
  *

@@ -1,3 +1,4 @@
+// Copyright (c) 2026 Building Blocks (kinethefeng). All rights reserved.
 /**
  * SessionEventsService 连接补发（catchup）回归测试
  *

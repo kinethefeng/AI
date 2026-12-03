@@ -1,3 +1,4 @@
+// Copyright (c) 2026 Building Blocks (kinethefeng). All rights reserved.
 import { BadRequestException, NotFoundException, PayloadTooLargeException } from "@nestjs/common";
 import * as fs from "fs";
 import * as os from "os";

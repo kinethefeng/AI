@@ -1,3 +1,4 @@
+// Copyright (c) 2026 Building Blocks (kinethefeng). All rights reserved.
 import { Inject, Logger, Module, OnModuleInit } from "@nestjs/common";
 
 import { SESSION_STORE_TOKEN } from './session-store.facade';

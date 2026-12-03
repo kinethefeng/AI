@@ -1,3 +1,4 @@
+// Copyright (c) 2026 Building Blocks (kinethefeng). All rights reserved.
 /**
  * 内容检查工具 — adapter 序列化边界的 fail-loud 最终防线。
  *

@@ -1,3 +1,4 @@
+// Copyright (c) 2026 Building Blocks (kinethefeng). All rights reserved.
 /**
  * 模型名级别的「思考字段」硬兜底（跨协议的最后一道防线）
  *

@@ -1,3 +1,4 @@
+// Copyright (c) 2026 Building Blocks (kinethefeng). All rights reserved.
 import { Module, OnModuleInit } from "@nestjs/common";
 import { HttpModule } from "@nestjs/axios";
 import { SharedModule } from "../../common/services/shared.module";

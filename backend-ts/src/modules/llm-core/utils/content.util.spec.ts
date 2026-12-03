@@ -1,3 +1,4 @@
+// Copyright (c) 2026 Building Blocks (kinethefeng). All rights reserved.
 import type { Message } from '../../../common/types/conversation.types';
 import { hasImageBlock, assertNoImageContent } from './content.util';
 

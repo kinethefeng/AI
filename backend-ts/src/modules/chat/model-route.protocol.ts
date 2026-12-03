@@ -1,3 +1,4 @@
+// Copyright (c) 2026 Building Blocks (kinethefeng). All rights reserved.
 import { z } from "zod";
 import type { ToolDefinition } from "../tools/interfaces/tool-provider.interface";
 

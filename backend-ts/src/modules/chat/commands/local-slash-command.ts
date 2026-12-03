@@ -1,3 +1,4 @@
+// Copyright (c) 2026 Building Blocks (kinethefeng). All rights reserved.
 /**
  * 本地斜杠命令解析（对齐 zcode 的"命令在写用户消息前被拦截"语义）
  *

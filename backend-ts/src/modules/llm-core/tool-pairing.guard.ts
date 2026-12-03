@@ -1,3 +1,4 @@
+// Copyright (c) 2026 Building Blocks (kinethefeng). All rights reserved.
 /**
  * 请求前工具配对兜底（wire 层最后防线，provider 无关）
  *

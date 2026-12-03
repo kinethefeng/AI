@@ -1,3 +1,4 @@
+// Copyright (c) 2026 Building Blocks (kinethefeng). All rights reserved.
 /**
  * L1 消息变换管线 — provider 无关、按模型能力参数化的上下文变换。
  *

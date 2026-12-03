@@ -1,3 +1,4 @@
+// Copyright (c) 2026 Building Blocks (kinethefeng). All rights reserved.
 /**
  * Level 1 直连短路服务：把「打开/启动 + 应用名」这类确定性指令
  * 交给 Python 积木（runner.py handle）物理执行，全程不进入 Agent Loop。

@@ -1,3 +1,4 @@
+// Copyright (c) 2026 Building Blocks (kinethefeng). All rights reserved.
 import { Injectable, Logger, Optional } from "@nestjs/common";
 import * as path from "path";
 import * as fs from "fs";

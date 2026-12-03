@@ -1,3 +1,4 @@
+// Copyright (c) 2026 Building Blocks (kinethefeng). All rights reserved.
 /**
  * 微压缩（一级，本地无 LLM）：工具结果头尾裁剪 + 过旧思考剥离。
  *

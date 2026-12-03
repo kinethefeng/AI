@@ -1,3 +1,4 @@
+// Copyright (c) 2026 Building Blocks (kinethefeng). All rights reserved.
 import { Inject, Injectable, Logger, OnApplicationBootstrap } from '@nestjs/common';
 import { SESSION_STORE_TOKEN } from './session-store.facade';
 import type { SessionStoreFacade } from './session-store.facade';

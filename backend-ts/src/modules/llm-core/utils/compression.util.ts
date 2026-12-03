@@ -1,3 +1,4 @@
+// Copyright (c) 2026 Building Blocks (kinethefeng). All rights reserved.
 /**
  * Request-body compression for LLM providers (transport-layer capability).
  *

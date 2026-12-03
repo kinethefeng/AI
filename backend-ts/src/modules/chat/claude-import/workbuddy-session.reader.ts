@@ -1,3 +1,4 @@
+// Copyright (c) 2026 Building Blocks (kinethefeng). All rights reserved.
 /**
  * WorkBuddy（腾讯 AI 编程应用）会话 JSONL 只读 reader。
  *

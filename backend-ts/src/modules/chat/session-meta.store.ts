@@ -1,3 +1,4 @@
+// Copyright (c) 2026 Building Blocks (kinethefeng). All rights reserved.
 /**
  * 兼容层：把旧的 `SessionMetaStore` 导入面转发到新的端口实现。
  *

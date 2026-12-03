@@ -1,3 +1,4 @@
+// Copyright (c) 2026 Building Blocks (kinethefeng). All rights reserved.
 /**
  * Claude Code 历史会话导入服务（扫描 + 导入 + 幂等）。
  *

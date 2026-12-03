@@ -1,3 +1,4 @@
+// Copyright (c) 2026 Building Blocks (kinethefeng). All rights reserved.
 /**
  * 记忆同步插件（对齐钩子插件化：压缩与记忆同步经同一事件机制接入）
  *

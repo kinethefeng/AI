@@ -1,3 +1,4 @@
+// Copyright (c) 2026 Building Blocks (kinethefeng). All rights reserved.
 /**
  * 压缩能力契约（v1.3：压缩与会话彻底解耦）
  *

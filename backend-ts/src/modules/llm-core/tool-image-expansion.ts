@@ -1,3 +1,4 @@
+// Copyright (c) 2026 Building Blocks (kinethefeng). All rights reserved.
 /**
  * 工具结果图片的 wire 视图派生（provider 无关）
  *

@@ -1,3 +1,4 @@
+// Copyright (c) 2026 Building Blocks (kinethefeng). All rights reserved.
 import { Inject, HttpException, HttpStatus, Injectable, Logger } from '@nestjs/common';
 import { parseGroupIcon } from "../../common/utils/group-icon.util";
 import { SESSION_STORE_TOKEN } from './session-store.facade';

@@ -1,3 +1,4 @@
+// Copyright (c) 2026 Building Blocks (kinethefeng). All rights reserved.
 /**
  * API 客户端服务
  * 提供完整的后端 API 接口调用

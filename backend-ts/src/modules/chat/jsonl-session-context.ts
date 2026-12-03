@@ -1,3 +1,4 @@
+// Copyright (c) 2026 Building Blocks (kinethefeng). All rights reserved.
 /**
  * JSONL 持久化 — 会话上下文（JSONL 版）
  *

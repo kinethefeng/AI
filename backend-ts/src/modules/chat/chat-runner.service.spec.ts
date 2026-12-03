@@ -1,3 +1,4 @@
+// Copyright (c) 2026 Building Blocks (kinethefeng). All rights reserved.
 /**
  * ChatRunnerService.startStream 僵尸流泄漏回归测试
  *

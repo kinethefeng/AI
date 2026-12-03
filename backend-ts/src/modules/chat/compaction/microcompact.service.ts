@@ -1,3 +1,4 @@
+// Copyright (c) 2026 Building Blocks (kinethefeng). All rights reserved.
 /**
  * 微压缩服务（一级编排，对齐 zcode microcompact）
  *

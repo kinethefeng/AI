@@ -1,3 +1,4 @@
+// Copyright (c) 2026 Building Blocks (kinethefeng). All rights reserved.
 import { Injectable, Logger, HttpException, HttpStatus } from "@nestjs/common";
 import { randomUUID } from "crypto";
 import { AgentEngine } from "./agent-engine.service";

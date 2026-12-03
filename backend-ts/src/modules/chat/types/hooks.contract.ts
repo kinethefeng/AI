@@ -1,3 +1,4 @@
+// Copyright (c) 2026 Building Blocks (kinethefeng). All rights reserved.
 /**
  * 全局钩子契约（对齐 deepseek-harness runtime-types.ts 扩展点清单）
  *

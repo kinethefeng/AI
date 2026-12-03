@@ -1,3 +1,4 @@
+// Copyright (c) 2026 Building Blocks (kinethefeng). All rights reserved.
 /**
  * 消息伴随注入的「基准消息」解析（模式叙事 / 远程绑定变更共用）。
  *

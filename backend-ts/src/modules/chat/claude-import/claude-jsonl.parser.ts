@@ -1,3 +1,4 @@
+// Copyright (c) 2026 Building Blocks (kinethefeng). All rights reserved.
 /**
  * Claude Code 原生会话 JSONL 解析器（源格式 → 本项目 Turn[]）。
  *

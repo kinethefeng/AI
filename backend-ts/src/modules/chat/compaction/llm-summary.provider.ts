@@ -1,3 +1,4 @@
+// Copyright (c) 2026 Building Blocks (kinethefeng). All rights reserved.
 /**
  * LLM 摘要提供器（SummaryProvider 的 LLM 实现）
  *

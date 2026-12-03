@@ -1,3 +1,4 @@
+// Copyright (c) 2026 Building Blocks (kinethefeng). All rights reserved.
 /**
  * 拼法模板：thinkingFormat → 等价 CEL 表达式
  *

@@ -1,3 +1,4 @@
+// Copyright (c) 2026 Building Blocks (kinethefeng). All rights reserved.
 import { Body, Controller, Post, UseGuards } from "@nestjs/common";
 import { AuthGuard } from "../../auth/auth.guard";
 import { ClaudeImportService, type ImportSource } from "./claude-import.service";

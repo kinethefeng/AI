@@ -1,3 +1,4 @@
+// Copyright (c) 2026 Building Blocks (kinethefeng). All rights reserved.
 import { Injectable } from '@nestjs/common';
 import { ProviderFileStore } from './provider-file.store';
 import { ThinkingEffort } from './thinking/thinking-vocabulary';

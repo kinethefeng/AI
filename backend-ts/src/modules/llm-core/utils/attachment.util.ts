@@ -1,3 +1,4 @@
+// Copyright (c) 2026 Building Blocks (kinethefeng). All rights reserved.
 /**
  * 附件读取工具 — 序列化边界的统一字节解析助手（L2 层）。
  *

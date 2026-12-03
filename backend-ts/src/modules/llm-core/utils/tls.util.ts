@@ -1,3 +1,4 @@
+// Copyright (c) 2026 Building Blocks (kinethefeng). All rights reserved.
 import { Agent, fetch as undiciFetch } from "undici";
 
 let insecureAgent: Agent | undefined;

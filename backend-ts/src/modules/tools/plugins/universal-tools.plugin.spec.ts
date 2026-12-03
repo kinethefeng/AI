@@ -1,3 +1,4 @@
+// Copyright (c) 2026 Building Blocks (kinethefeng). All rights reserved.
 import { UniversalToolsPlugin } from "./universal-tools.plugin";
 import { ToolkitCatalogService } from "../toolkit-catalog.service";
 import type { ToolCallResponse } from "../interfaces/tool-provider.interface";

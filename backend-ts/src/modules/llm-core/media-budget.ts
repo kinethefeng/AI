@@ -1,3 +1,4 @@
+// Copyright (c) 2026 Building Blocks (kinethefeng). All rights reserved.
 /**
  * 请求级媒体字节预算（wire 视图裁剪，provider 无关）
  *

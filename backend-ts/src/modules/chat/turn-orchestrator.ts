@@ -1,3 +1,4 @@
+// Copyright (c) 2026 Building Blocks (kinethefeng). All rights reserved.
 import { Injectable } from "@nestjs/common";
 import type { ISessionContext } from "./session-context";
 import type { FileRef } from "../../common/types/conversation.types";

@@ -1,3 +1,4 @@
+// Copyright (c) 2026 Building Blocks (kinethefeng). All rights reserved.
 import * as crypto from "crypto";
 import type { StepRouteDebug } from "../../common/persistence/types";
 import type { ToolDefinition } from "../tools/interfaces/tool-provider.interface";

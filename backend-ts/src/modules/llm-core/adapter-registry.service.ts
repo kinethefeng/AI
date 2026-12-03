@@ -1,3 +1,4 @@
+// Copyright (c) 2026 Building Blocks (kinethefeng). All rights reserved.
 import { Injectable, Logger } from '@nestjs/common';
 import { IProtocolAdapter, ProtocolCapabilities } from './adapters/base.adapter';
 import type { ProtocolDescriptor } from './types/provider-plugin.types';

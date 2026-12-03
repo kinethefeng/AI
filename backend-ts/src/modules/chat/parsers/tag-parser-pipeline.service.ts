@@ -1,3 +1,4 @@
+// Copyright (c) 2026 Building Blocks (kinethefeng). All rights reserved.
 import { Injectable, Logger } from "@nestjs/common";
 import { CommandProviderRegistry } from "../../commands/command-provider-registry.service";
 import { ParserResult, CommandContext } from "../../commands/interfaces/command-provider.interface";

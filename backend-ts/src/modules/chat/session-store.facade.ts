@@ -1,3 +1,4 @@
+// Copyright (c) 2026 Building Blocks (kinethefeng). All rights reserved.
 /**
  * 会话存储门面（`SESSION_STORE_TOKEN`）
  *

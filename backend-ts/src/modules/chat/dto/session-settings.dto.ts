@@ -1,3 +1,4 @@
+// Copyright (c) 2026 Building Blocks (kinethefeng). All rights reserved.
 import { IsOptional, IsString, IsBoolean, IsNumber, IsIn, ValidateNested, IsArray, Min, Max } from "class-validator";
 import { Type } from "class-transformer";
 

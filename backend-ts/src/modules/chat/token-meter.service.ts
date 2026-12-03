@@ -1,3 +1,4 @@
+// Copyright (c) 2026 Building Blocks (kinethefeng). All rights reserved.
 /**
  * 会话级 Token 计量服务（对齐 deepseek-harness token-meter）
  *

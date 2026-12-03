@@ -1,3 +1,4 @@
+// Copyright (c) 2026 Building Blocks (kinethefeng). All rights reserved.
 /**
  * StreamBlockTracker —— 无原生块边界协议的块生命周期合成器
  *

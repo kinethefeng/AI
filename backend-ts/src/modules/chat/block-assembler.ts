@@ -1,3 +1,4 @@
+// Copyright (c) 2026 Building Blocks (kinethefeng). All rights reserved.
 /**
  * BlockAssembler —— 全仓唯一的 StreamChunk → ContentBlock[] 组装器
  *

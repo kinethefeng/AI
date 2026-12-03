@@ -1,3 +1,4 @@
+// Copyright (c) 2026 Building Blocks (kinethefeng). All rights reserved.
 /**
  * 压缩引擎（二级：LLM 摘要遮蔽；对齐 DSH compaction-basic）
  *

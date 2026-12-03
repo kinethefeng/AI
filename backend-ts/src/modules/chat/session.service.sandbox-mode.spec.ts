@@ -1,3 +1,4 @@
+// Copyright (c) 2026 Building Blocks (kinethefeng). All rights reserved.
 /**
  * 会话读/写入口的 sandboxMode 归一化：
  * - Windows 上历史 read-only 在响应与执行侧都收敛为 workspace-write；

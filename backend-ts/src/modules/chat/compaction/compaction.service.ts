@@ -1,3 +1,4 @@
+// Copyright (c) 2026 Building Blocks (kinethefeng). All rights reserved.
 /**
  * 压缩服务（v1.3：压缩编排从 ISessionContext 彻底移出）
  *

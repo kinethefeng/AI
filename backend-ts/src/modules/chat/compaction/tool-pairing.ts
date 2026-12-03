@@ -1,3 +1,4 @@
+// Copyright (c) 2026 Building Blocks (kinethefeng). All rights reserved.
 /**
  * 压缩边界 tool-pairing 平衡（对齐 deepseek-harness toolPairingBalancedBefore）
  *

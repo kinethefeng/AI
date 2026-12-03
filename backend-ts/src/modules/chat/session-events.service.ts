@@ -1,3 +1,4 @@
+// Copyright (c) 2026 Building Blocks (kinethefeng). All rights reserved.
 import { Inject, Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { OnEvent } from "@nestjs/event-emitter";
 import { Subject, Observable, Subscription, defer, concat, from } from "rxjs";

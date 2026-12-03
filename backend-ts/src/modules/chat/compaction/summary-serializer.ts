@@ -1,3 +1,4 @@
+// Copyright (c) 2026 Building Blocks (kinethefeng). All rights reserved.
 /**
  * 摘要输入序列化（无稳定前缀时的紧凑文本方案）
  *

@@ -1,3 +1,4 @@
+// Copyright (c) 2026 Building Blocks (kinethefeng). All rights reserved.
 /**
  * 上下文窗口预算（对齐 zcode compact/policy.ts）
  *

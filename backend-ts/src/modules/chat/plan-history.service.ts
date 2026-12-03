@@ -1,3 +1,4 @@
+// Copyright (c) 2026 Building Blocks (kinethefeng). All rights reserved.
 import { Inject, Injectable, Logger } from "@nestjs/common";
 import type { ContentBlock } from "../../common/types/conversation.types";
 import {

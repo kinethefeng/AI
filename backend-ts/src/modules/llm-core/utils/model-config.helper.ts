@@ -1,3 +1,4 @@
+// Copyright (c) 2026 Building Blocks (kinethefeng). All rights reserved.
 import { clampThinkingEffort } from '../thinking/thinking-effort-policy';
 import type { ThinkingEffort } from '../thinking/thinking-vocabulary';
 

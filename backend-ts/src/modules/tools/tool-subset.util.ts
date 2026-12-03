@@ -1,3 +1,4 @@
+// Copyright (c) 2026 Building Blocks (kinethefeng). All rights reserved.
 /**
  * 工具子集（Tool Subsetting）：按「场景模式 + 当轮意图」动态收窄工具面。
  *

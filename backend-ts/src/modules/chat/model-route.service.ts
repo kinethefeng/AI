@@ -1,3 +1,4 @@
+// Copyright (c) 2026 Building Blocks (kinethefeng). All rights reserved.
 import { BadRequestException, Injectable } from "@nestjs/common";
 import { ProviderFileStore, type ModelWithProvider } from "../llm-core/provider-file.store";
 import { classifyComplexCodeIntent, isLocalModelProvider } from "./model-route-intent.util";

@@ -1,3 +1,4 @@
+// Copyright (c) 2026 Building Blocks (kinethefeng). All rights reserved.
 jest.mock("./chat-runner.service", () => ({ ChatRunnerService: class {} }));
 jest.mock("./session.service", () => ({ SessionService: class {} }));
 jest.mock("./session-stream.manager", () => ({ SessionStreamManager: class {} }));

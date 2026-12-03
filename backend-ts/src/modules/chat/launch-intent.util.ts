@@ -1,3 +1,4 @@
+// Copyright (c) 2026 Building Blocks (kinethefeng). All rights reserved.
 /**
  * 启动意图「防抖」与降级提示（Level 2 兜底）
  *

@@ -1,3 +1,4 @@
+// Copyright (c) 2026 Building Blocks (kinethefeng). All rights reserved.
 import { IsOptional, IsString, IsObject, ValidateNested } from "class-validator";
 import { Type } from "class-transformer";
 import { SessionSettingsDto } from "./session-settings.dto";

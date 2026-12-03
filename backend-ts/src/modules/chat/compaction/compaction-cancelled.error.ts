@@ -1,3 +1,4 @@
+// Copyright (c) 2026 Building Blocks (kinethefeng). All rights reserved.
 /**
  * 压缩被用户取消（手动压缩的维护流中止 / abortSignal 触发）。
  *
