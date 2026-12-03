@@ -119,6 +119,9 @@ enterprise/dist/
 .env.*
 **/.env
 **/.env.*
+# 模板文件需要随仓库分发，排除上面的忽略规则
+!**/.env.example
+!**/.env.sample
 **/*.pem
 **/*.key
 **/*.p12
@@ -129,6 +132,8 @@ enterprise/dist/
 **/*secret*.json
 
 # 本地运行/测试产生的数据，不应上传
+v8-compile-cache/
+**/v8-compile-cache/
 eval/
 Plan/
 sandbox/

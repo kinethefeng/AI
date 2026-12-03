@@ -1,5 +1,5 @@
 /**
- * 把 cube-pets-demo/bake_out/<animal>/ 的烘焙产物「领养」为桌宠正式形象。
+ * 把 examples/plugin-extension-demo/bake_out/<animal>/ 的烘焙产物「领养」为桌宠正式形象。
  *
  * 与 bake-pet-assets.mjs 的分工：那条管线吃「已抠好背景、人物撑满画布」的帧；
  * 这里吃 bake.html 的输出 —— 人物只占画布中间一小块（四周是取景 pad），
@@ -69,7 +69,7 @@ async function measureBBox(files) {
 
 async function main() {
   const args = parseArgs(process.argv.slice(2));
-  const srcDir = path.resolve("cube-pets-demo/bake_out", args.animal);
+  const srcDir = path.resolve("examples/plugin-extension-demo/bake_out", args.animal);
   const outDir = path.resolve("build-resources/pets", `cube-${args.animal}`);
   if (!fs.existsSync(srcDir)) throw new Error(`烘焙产物不存在: ${srcDir}（先跑 bake.html）`);
 

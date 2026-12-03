@@ -136,6 +136,7 @@ Add an Ollama provider in application settings (address `http://localhost:11434`
 | Electron packaging | [ELECTRON_DEPLOYMENT.md](docs/ELECTRON_DEPLOYMENT.md) |
 | Local bricks | [LOCAL_BRICKS.md](docs/LOCAL_BRICKS.md) |
 | Troubleshooting | [TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) |
+| Architecture & plugin extension examples | See the `examples/` directory |
 
 ---
 

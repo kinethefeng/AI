@@ -1,7 +1,7 @@
 /**
  * 通用「烘焙产物 → 桌宠形象」转换器。
  *
- * 吃 cube-pets-demo/bake_out/<id>/ 下的 <clip>_NNN.webp（bake.html / 自建烘焙页的
+ * 吃 examples/plugin-extension-demo/bake_out/<id>/ 下的 <clip>_NNN.webp（bake.html / 自建烘焙页的
  * 输出格式），产出 build-resources/pets/<id>/（manifest.json + <anim>/ + avatar.webp + pet.html）。
  *
  * 与 adopt-cube-pet.mjs 的区别：那个专给 Kenney Cube Pets 做 eat→yawn 映射；
@@ -79,7 +79,7 @@ async function measureBBox(files) {
 
 async function main() {
   const args = parseArgs(process.argv.slice(2));
-  const srcDir = path.resolve("cube-pets-demo/bake_out", args.id);
+  const srcDir = path.resolve("examples/plugin-extension-demo/bake_out", args.id);
   const outDir = path.resolve("build-resources/pets", args.id);
   if (!fs.existsSync(srcDir)) throw new Error(`烘焙产物不存在: ${srcDir}`);
 

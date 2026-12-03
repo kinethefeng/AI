@@ -104,7 +104,7 @@ bake_out/fox/      41 帧 PNG 序列 + 8 张雪碧图(PNG/WebP) + meta.json
 启动：
 
 ```bash
-cd D:\AI\ai_chat\cube-pets-demo
+cd examples/plugin-extension-demo
 python -m http.server 8899          # 页面服务
 python bake_server.py               # 烘焙落盘服务（需要重新烘焙时）
 ```

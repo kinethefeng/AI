@@ -34,7 +34,7 @@ shot-walk.png      three.js 渲染实拍（cat，偏灰蓝）
 ## 本地跑起来
 
 ```bash
-cd cube-pets-demo
+cd examples/plugin-extension-demo
 python -m http.server 8899
 # 打开 http://127.0.0.1:8899/
 ```

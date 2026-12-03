@@ -136,6 +136,7 @@ ollama list
 | Electron 打包 | [ELECTRON_DEPLOYMENT.md](docs/ELECTRON_DEPLOYMENT.md) |
 | 本地积木 | [LOCAL_BRICKS.md](docs/LOCAL_BRICKS.md) |
 | 故障排查 | [TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) |
+| 架构与插件扩展示例 | 见 `examples/` 目录 |
 
 ---
 
