@@ -1,0 +1,195 @@
+<template>
+    <GdDialog v-model="visible" :close-on-click-modal="false" size="xl"
+        :style="{ height: '70vh', maxWidth: '90vw' }" class="agent-setting-dialog" destroy-on-close append-to-body>
+        <template #header>
+            <div class="dialog-header">
+                <span class="dialog-title">{{ modalTitle }}</span>
+                <span v-if="isPluginAgent" class="ml-2 inline-flex items-center px-2 py-0.5 text-xs rounded-full border border-purple-300 dark:border-purple-700 bg-purple-50 dark:bg-purple-900/30 text-purple-600 dark:text-purple-300">
+                    {{ t('agents.modal.pluginBadge') }}
+                </span>
+            </div>
+        </template>
+
+        <div class="dialog-content">
+            <AgentSettingPanel ref="settingPanelRef" :data="currentAgent" :is-new="!props.agentId" :simple="false"
+                :plugin-lock="pluginLock" class="flex-1" />
+        </div>
+
+        <template #footer>
+            <GdButton @click="handleClose">{{ t('common.cancel') }}</GdButton>
+            <GdButton type="primary" @click="handleSave" :loading="saving" :disabled="!panelHasChanges">{{ t('agents.modal.applyAll') }}</GdButton>
+        </template>
+    </GdDialog>
+</template>
+
+<script setup lang="ts">
+import GdButton from '@/components/ui/GdButton.vue';
+import { ref, watch, computed } from 'vue'
+import { useI18n } from 'vue-i18n'
+
+import AgentSettingPanel from './AgentSettingPanel.vue'
+import { apiService } from '../../services/ApiService'
+import { toast } from '@/components/ui/toastService';
+import GdDialog from '@/components/ui/GdDialog.vue'
+import type { Agent } from '@/types/agent'
+
+const { t } = useI18n()
+
+// Props
+const props = defineProps<{
+    show?: boolean;
+    agentId?: string;
+}>()
+
+// Emits
+const emit = defineEmits<{
+    'saved': [agent: Partial<Agent>]
+    'update:show': [show: boolean]
+}>()
+
+// 响应式数据
+const visible = ref(false)
+const saving = ref(false)
+// 未选中/加载失败时为空对象占位（模板据此展示"新建"标题）
+const currentAgent = ref<Partial<Agent>>({})
+const settingPanelRef = ref<InstanceType<typeof AgentSettingPanel> | null>(null)
+const panelHasChanges = ref(true)
+
+// v4.1：插件注册的智能体 → 部分可编辑（提示词/绑定能力锁定，其余开放）
+const isPluginAgent = computed(() => Boolean(currentAgent.value?.pluginId))
+
+// 锁定面：插件绑定的工具包 key（`${pluginId}::${kitId}`，与面板 visibleKitCards 的 key 同构）
+// 与技能 id，传给 AgentSettingPanel 禁用对应开关
+const pluginLock = computed(() => {
+    if (!isPluginAgent.value) return null
+    const lockedKitKeys = new Set<string>()
+    for (const ref of currentAgent.value?.lockedToolkits ?? []) {
+        const sep = String(ref).indexOf(':')
+        if (sep <= 0) continue
+        lockedKitKeys.add(`${ref.slice(0, sep)}::${ref.slice(sep + 1)}`)
+    }
+    const lockedSkillIds = new Set<string>(
+        (currentAgent.value?.lockedSkills ?? []).map(String),
+    )
+    return { lockedKitKeys, lockedSkillIds }
+})
+const modalTitle = computed(() => {
+    if (isPluginAgent.value) return t('agents.modal.pluginViewTitle')
+    return currentAgent.value?.id ? t('agents.modal.editTitle') : t('agents.modal.createTitle')
+})
+
+// 监听显示状态
+watch(() => props.show, (newVal) => {
+    visible.value = newVal
+}, { immediate: true })
+
+// 对话框每次打开：清空旧数据 + 重新 fetch（统一入口，避免重复请求）
+watch(visible, async (newVal) => {
+    if (!newVal) {
+        emit('update:show', false)
+        return
+    }
+    currentAgent.value = {};
+    if (props.agentId) {
+        try {
+            currentAgent.value = await apiService.fetchAgent(props.agentId);
+        } catch (error) {
+            console.error("[AgentModal] Failed to fetch agent:", error);
+            currentAgent.value = {};
+        }
+    }
+})
+
+// 关闭弹窗
+const handleClose = (): void => {
+    visible.value = false
+}
+
+// 同步子组件表单变更状态
+watch(() => settingPanelRef.value, (instance) => {
+    if (!instance) return;
+    watch(() => instance.hasChanges, (val) => {
+        panelHasChanges.value = val
+    }, { immediate: true })
+}, { immediate: true })
+
+// 保存逻辑
+const handleSave = async (): Promise<void> => {
+    // 触发子组件的验证与数据获取
+    if (!settingPanelRef.value) return;
+
+    const isValid = await settingPanelRef.value.validate();
+    if (!isValid) return;
+
+    saving.value = true;
+    try {
+        const data = settingPanelRef.value.getFormData();
+        let agent: Agent | null = null;
+        const { avatarFile, avatarUrl: _avatarUrl, ...agentData } = data;
+
+        if (currentAgent.value && currentAgent.value.id) {
+            const response = await apiService.updateAgent(currentAgent.value.id, agentData);
+            agent = response;
+        } else {
+            const response = await apiService.createAgent(agentData);
+            agent = response;
+        }
+
+        if (agent && avatarFile && !isPluginAgent.value) {
+            // 插件智能体头像由插件提供（后端对上传返回 400），跳过上传
+            const response = await apiService.uploadAvatar(agent['id'], avatarFile);
+            agent.avatarUrl = response.url;
+            settingPanelRef.value.clearAvatarFile();
+        }
+
+        if (agent) {
+            currentAgent.value = agent;
+        }
+
+        toast.success(t('agents.modal.saveSuccess'));
+        emit('saved', currentAgent.value);
+        visible.value = false;
+    } catch (error) {
+        console.error("智能体保存失败:", error);
+        toast.error(t('agents.modal.saveFailed'));
+    } finally {
+        saving.value = false;
+    }
+}
+</script>
+
+<style scoped>
+.dialog-header {
+    display: flex;
+    align-items: center;
+    width: 100%;
+}
+
+.dialog-title {
+    font-size: 16px;
+    font-weight: 600;
+    color: var(--gd-color-text);
+}
+
+/* GdDialog 的 .l-dialog__body 是普通 block 容器，flex 属性在此不生效；
+   必须用百分比高度撑满它（.l-dialog 有确定的 70vh），面板才能拿到确定高度，
+   否则内容溢出会由 body 滚动，左侧导航跟着一起滚。 */
+.dialog-content {
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    min-height: 0;
+    overflow: hidden;
+}
+</style>
+
+<style>
+/* GdDialog scoped styles handle dialog body/header.
+   本对话框内容自带内边距（面板侧栏 py-3、各 tab px-4 py-6），
+   body 的 12px 顶部内边距是纯叠加，会让标题栏与内容之间留白过大 → 仅去掉顶部。
+   agent-setting-dialog 类名仅本组件使用，故用全局选择器（Teleport 内容上
+   没有本组件的 scope id，scoped :deep 选不中 .l-dialog__body）。 */
+.l-dialog.agent-setting-dialog .l-dialog__body {
+    padding-top: 0;
+}
+</style>

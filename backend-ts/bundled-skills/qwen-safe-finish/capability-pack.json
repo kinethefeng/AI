@@ -1,0 +1,13 @@
+{
+  "schemaVersion": 1,
+  "packageId": "qwen-safe-finish",
+  "version": "1.0.0",
+  "generatedAt": "2026-11-25T00:41:36.483Z",
+  "files": [
+    {
+      "path": "SKILL.md",
+      "bytes": 2382,
+      "sha256": "81d45df1cc86f6fe97ce0f6905ae0af70758b17fcd69e97ed04f7f67ad51b771"
+    }
+  ]
+}

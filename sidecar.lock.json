@@ -1,0 +1,16 @@
+{
+  "repo": "https://github.com/donggua-zen/guada-computer.git",
+  "tag": "v0.2.0",
+  "commit": "22396cff189aa5cac1d1e4253a5bd028692c82a1",
+  "protocol": "1",
+  "binaries": {
+    "win32-x64": {
+      "path": "build-resources/computer-sidecar/guada-computer.exe",
+      "sha256": "5618058ff917da81f9f83af6d952cd631badc351777c5c3be518ede3b78c5a3e"
+    },
+    "darwin-arm64": {
+      "path": "build-resources/computer-sidecar/guada-computer-darwin-arm64",
+      "sha256": "f78ae77cc2a418df9f71a7d4df4ab55fa94319a38c0c531f3cfebaeee97fe1ac"
+    }
+  }
+}

@@ -1,0 +1,15 @@
+{
+  "name": "@guada/enterprise",
+  "version": "1.0.12",
+  "private": true,
+  "description": "GuaDa enterprise overlay: commercial model gateway, audit and team knowledge",
+  "license": "SEE LICENSE IN LICENSE",
+  "type": "commonjs",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "files": [
+    "dist",
+    "LICENSE",
+    "THIRD_PARTY_NOTICES.md"
+  ]
+}

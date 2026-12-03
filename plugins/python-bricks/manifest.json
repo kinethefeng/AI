@@ -1,0 +1,14 @@
+{
+  "id": "python-bricks",
+  "name": "Python 积木",
+  "version": "1.0.0",
+  "description": "把 ）guada-python-bricks 积木包注册为 GuaDa 工具：文件、搜索、命令、后台作业、技能学习、应用启动与 UI 自动化",
+  "author": "GuaDa",
+  "category": "user",
+  "main": "index.js",
+  "apiVersion": 4,
+  "permissions": ["fs", "shell", "prompt"],
+  "entries": {
+    "backend": "index.js"
+  }
+}

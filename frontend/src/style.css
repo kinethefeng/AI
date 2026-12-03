@@ -1,0 +1,1223 @@
+/* 通用重置和基础样式 */
+
+/* ============================================================
+ * 亚像素几何约定（改尺寸 / 行高 / 图标前先读）
+ *
+ * 浏览器把带小数的几何量按"设备像素之间"渲染 → 文字发虚，
+ * 且同一元素在两种奇偶相位间来回时视觉上"跳一个设备像素"。
+ * 100% 缩放下常看不出来，125% / 150% 系统缩放会放大成明显模糊与抖动。
+ *
+ * 1) 行高一律整数 px：小数行高（14 × 1.6 = 22.4px、12 × 1.55 = 18.6px）
+ *    会让每一行的基线都落在设备像素之间。用 calc(字号 + Npx) 或字面量整数，
+ *    不要用 1.4 / 1.55 / 1.6 这类乘数去乘奇数字号。
+ * 2) 图标/内容尺寸取偶数，且与容器同奇偶：(容器 − 内容) 为奇数 →
+ *    居中余量 X.5px → 元素随容器奇偶相位跳一个设备像素。
+ *    16px 容器配 14px 内容（余 2 ✓）、20px 行盒配 16px 图标（余 2 ✓）。
+ * 3) 不要用 transform: translate(-50%, -50%) 居中奇数尺寸内容：一半就是小数。
+ *    让内容满铺容器（inset: 0）或用 flex 居中。
+ * 4) JS 计算的像素尺寸（宽度 / 偏移 / 滚动量）一律 Math.round：
+ *    小数宽会让元素内部居中与相邻元素一起落到小数位置
+ *    （参考 GitChangesPanel 的滚动偏移、GdSplitpanes 的 pane 宽）。
+ * 5) 不用 JS 做像素吸附（曾引入、已移除）。未变换元素的盒边与
+ *    文字基线由绘制期像素吸附保证清晰，小数源优先在 CSS/结构层消除（见 1-4 条）。
+ *    确需重引入吸附时必须按设备网格落点 dx = round(布局 × dpr) / dpr − 布局
+ *    （历史实现见 git 357effa1），不要用整 CSS px 网格（125% 下实测发虚）。
+ *
+ * 排查手段：dev 启动后在控制台执行 __subpixelAudit()
+ * （扫描结果按组件分组，跳过动画中/带 transform 的元素）。
+ * ============================================================ */
+
+:root {
+  /* ============================================================
+   * 主题：Building Blocks / 低饱和青灰 + 深石板
+   * 设计原则：克制、纯色、非纯黑、柔和对比、玻璃感，拒绝高饱和红紫。
+   * 所有强调色集中在 hue 150–230、chroma ≤ 0.09 的冷灰青区间。
+   * ============================================================ */
+  --gd-color-primary-0f: #4a7f7410;
+
+  --gd-color-primary: oklch(58% 0.072 168);
+  --gd-color-primary-50: oklch(98.4% 0.004 168);
+  --gd-color-primary-100: oklch(96.2% 0.011 168);
+  --gd-color-primary-200: oklch(92.4% 0.022 168);
+  --gd-color-primary-300: oklch(87.8% 0.034 168);
+  --gd-color-primary-400: oklch(82.5% 0.047 168);
+  --gd-color-primary-500: oklch(77.5% 0.058 168);
+  --gd-color-primary-600: oklch(68.5% 0.070 168);
+  --gd-color-primary-700: oklch(60.5% 0.074 168);
+  --gd-color-primary-800: oklch(53.5% 0.070 168);
+  --gd-color-primary-900: oklch(46.5% 0.062 168);
+  --gd-color-primary-950: oklch(40% 0.052 168);
+
+  --gd-color-primary-disabled: var(--gd-color-primary-200);
+  --gd-color-primary-hover: var(--gd-color-primary-800);
+  --gd-color-primary-active: var(--gd-color-primary-900);
+  --gd-color-primary-text: #fff;
+  --gd-color-primary-text-disabled: var(--gd-color-primary-text);
+
+  --gd-color-secondary: oklch(62% 0.048 222);
+  --gd-color-secondary-50: oklch(98% 0.003 222);
+  --gd-color-secondary-100: oklch(95.5% 0.009 222);
+  --gd-color-secondary-200: oklch(91.5% 0.018 222);
+  --gd-color-secondary-300: oklch(86.5% 0.028 222);
+  --gd-color-secondary-400: oklch(81% 0.036 222);
+  --gd-color-secondary-500: oklch(75.5% 0.043 222);
+  --gd-color-secondary-600: oklch(69% 0.048 222);
+  --gd-color-secondary-700: oklch(62% 0.048 222);
+  --gd-color-secondary-800: oklch(55% 0.045 222);
+  --gd-color-secondary-900: oklch(48% 0.040 222);
+  --gd-color-secondary-950: oklch(42% 0.034 222);
+
+  --gd-color-secondary-hover: var(--gd-color-secondary-800);
+  --gd-color-secondary-active: var(--gd-color-secondary-900);
+  --gd-color-secondary-disabled: var(--gd-color-secondary-200);
+  --gd-color-secondary-text: #fff;
+  --gd-color-secondary-text-disabled: #fff;
+
+  --gd-color-text: #222a2e;
+  --gd-color-text-gray: #667177;
+  --gd-color-text-disabled: #a0a9ad;
+  --gd-color-surface: #fbfcfc;
+  --gd-color-secondary-surface: var(--gd-color-sidebar-bg);
+  /* 轻量填充面（插件卡片等）：从 surface 混入少量 text 派生，
+     主题覆盖 surface/text 后会自动跟随，无需逐主题定义 */
+  --gd-color-surface-subtle: color-mix(in srgb, var(--gd-color-text) 3.5%, var(--gd-color-surface));
+  --gd-color-surface-subtle-hover: color-mix(in srgb, var(--gd-color-text) 5.5%, var(--gd-color-surface));
+  --gd-color-surface-border: #e4e9e8;
+  --gd-color-surface-hover: var(--gd-color-sidebar-bg-hover);
+  --gd-size-surface-radius: 12px;
+  /* 插件图标托盘：满版图标（todo/知识库等）靠内边距避开圆角裁切。
+     底色默认与页面背景同色（托盘只靠边框勾边界），主题覆盖 bg/border 后自动跟随。 */
+  --gd-plugin-icon-tray-bg: var(--gd-color-bg);
+  --gd-plugin-icon-tray-border: color-mix(in srgb, var(--gd-color-text) 12%, var(--gd-color-surface));
+
+  /* 工作区概览面板（OverviewPanel）视觉原语：默认融入背景（无卡片感）。
+     自定义主题可赋值恢复卡片样式，例如：
+     --gd-overview-panel-bg: var(--gd-color-surface);
+     --gd-overview-panel-border-color: var(--gd-color-surface-border);
+     --gd-overview-panel-shadow: 0 4px 16px rgba(0, 0, 0, 0.08); */
+  --gd-overview-panel-bg: transparent;
+  --gd-overview-panel-border-color: transparent;
+  --gd-overview-panel-shadow: none;
+  --gd-size-overview-panel-radius: 12px;
+  --gd-color-bg: #f4f7f6;
+  --gd-color-border: #dde5e3;
+
+  --gd-color-bubble-user-bg: #eaf0ee;
+  --gd-color-bubble-user-text: #222a2e;
+  --gd-color-bubble-user-border: #dde6e3;
+  --gd-color-bubble-assitant-bg: transparent;
+  --gd-color-bubble-assitant-text: #1b2225;
+  --gd-color-bubble-assitant-border: none;
+
+  --gd-color-sidebar-bg: #edf1f0;
+  --gd-color-sidebar-bg-active: #4a7f7417;
+  /* --gd-color-sidebar-text-active: var(--gd-color-primary); */
+  --gd-color-sidebar-text-active: var(--gd-color-text);
+  --gd-color-sidebar-bg-hover: var(--gd-color-sidebar-bg-active);
+  --gd-color-sidebar-text: var(--gd-color-text);
+  --gd-color-sidebar-text-hover: var(--gd-color-text);
+  --gd-color-titlebar-bg: var(--gd-color-sidebar-bg);
+  --gd-color-titlebar-border: var(--gd-color-sidebar-bg);
+
+  /* 聊天对话样式 */
+  --gd-color-conversation-bg: #edf1f0;
+  /* --gd-color-conversation-bg: var(--gd-color-surface); */
+  --gd-color-conversation-text: #333c40;
+  --gd-color-conversation-border: transparent;
+  /* --gd-color-conversation-bg-active: var(--gd-color-primary-100); */
+  --gd-color-conversation-bg-active: rgba(74, 127, 116, 0.09);
+  --gd-color-conversation-text-active: var(--gd-color-text);
+  --gd-color-conversation-bg-hover: var(--gd-color-conversation-bg-active);
+  --gd-color-conversation-text-hover: var(--gd-color-conversation-text-active);
+
+  /* 输入框背景（容器级：ChatInput 等大面积输入容器消费，11 套插件主题已覆盖） */
+  --gd-color-input-bg: #ffffff;
+  --gd-color-input-border: #dbe3e1;
+
+  /* ====================
+       表单控件 token（GdInput / GdSelect 触发器）
+       filled 灰底无边框为默认形态，全部由 text/surface 派生（亮暗主题自动跟随）；
+       outline 白底描边形态引用 --gd-color-input-*，主题覆盖 input token 即换肤
+       ==================== */
+  --gd-color-field-bg: color-mix(in srgb, var(--gd-color-text) 4%, var(--gd-color-surface));
+  --gd-color-field-bg-hover: color-mix(in srgb, var(--gd-color-text) 7%, var(--gd-color-surface));
+  /* 聚焦不跳白底：与常态同底，只靠主色描边表达聚焦（hover 离开后不再闪回白色） */
+  --gd-color-field-bg-focus: var(--gd-color-field-bg);
+  --gd-color-field-bg-disabled: color-mix(in srgb, var(--gd-color-text) 2.5%, var(--gd-color-surface));
+  --gd-color-field-text: var(--gd-color-text);
+  --gd-color-field-text-placeholder: color-mix(in srgb, var(--gd-color-text) 40%, transparent);
+  --gd-color-field-text-disabled: var(--gd-color-text-disabled);
+  --gd-color-field-outline-bg: var(--gd-color-input-bg);
+  --gd-color-field-outline-border: var(--gd-color-input-border);
+  --gd-color-field-outline-border-hover: color-mix(in srgb, var(--gd-color-text) 24%, var(--gd-color-input-border));
+  --gd-color-field-focus-border: var(--gd-color-primary);
+  /* GdSelect 下拉面板列表项 */
+  --gd-color-field-option-bg-hover: color-mix(in srgb, var(--gd-color-text) 7%, var(--gd-color-surface));
+  --gd-color-field-option-bg-selected: var(--gd-color-primary-100);
+  /* GdSwitch 开关轨道 */
+  --gd-switch-track-off: color-mix(in srgb, var(--gd-color-text) 18%, transparent);
+  --gd-switch-thumb: #fff;
+
+  /* 模态框：默认继承，主题可覆盖 */
+  --gd-color-overlay-bg: var(--gd-color-surface);
+  --gd-color-dialog-bg: #fff;
+  --gd-color-dialog-border: var(--gd-color-border);
+  --gd-size-dialog-rounded-radius: 12px;
+
+  /* 弹窗尺寸档位：新代码统一用 size，不再散落 px */
+  --gd-dialog-width-xs: 400px;
+  --gd-dialog-width-sm: 480px;
+  --gd-dialog-width-md: 600px;
+  --gd-dialog-width-lg: 760px;
+  --gd-dialog-width-xl: 900px;
+  --gd-dialog-width-full: min(1200px, calc(100vw - 32px));
+  --gd-dialog-shadow: 0 0 10px rgba(0, 0, 0, 0.1), 0 4px 16px rgba(0, 0, 0, 0.08);
+  --gd-dialog-overlay-opacity: 0.8;
+  --gd-dialog-padding-x: 16px;
+  --gd-dialog-padding-y: 12px;
+  --gd-dialog-title-size: var(--gd-size-text-sm, 14px);
+  --gd-dialog-title-weight: 600;
+  --gd-dialog-gap: 8px;
+
+  /* 浮层层级：统一管理，避免各处裸写 z-index */
+  --gd-z-modal: 2000;
+  --gd-z-popover: 3000;
+  --gd-z-element: 4000;
+  --gd-z-context-menu: 4500;
+  --gd-z-drag-mask: 9000;
+
+  --gd-motion-duration-dialog: 0.2s;
+  --gd-motion-ease-dialog: cubic-bezier(0.2, 0.8, 0.2, 1);
+
+  /* 动效阶梯：所有 Gd* 组件的过渡统一消费这套 token，主题可整体调节奏 */
+  --gd-motion-duration-fast: 120ms;  /* tooltip、小控件反馈 */
+  --gd-motion-duration-base: 200ms;  /* popover / dropdown / switch 默认 */
+  --gd-motion-duration-slow: 300ms;  /* 大面板 */
+  --gd-motion-ease-out: cubic-bezier(0.22, 1, 0.36, 1);       /* 入场（快速启动柔和减速） */
+  --gd-motion-ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);    /* 双向对称 */
+  --gd-motion-ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1); /* 回弹（switch thumb 等短行程） */
+  --gd-motion-ease-toast: cubic-bezier(0.77, 0, 0.175, 1);    /* toast 进出场 */
+
+  --gd-color-warning: #b38952;
+  --gd-color-success: #5a9b7f;
+  --gd-color-danger: #b56b6b;
+  --gd-color-info: #7d8b90;
+
+  /* 语义色五态派生（danger/warning 同构，hover/active 沿用主色加深惯例）。
+     GdButton 的 danger/error/warning 类型消费这套 token；var() 在使用处解析，
+     主题覆盖 danger/warning/surface 后自动跟随，无需逐主题定义 */
+  --gd-color-danger-hover: color-mix(in srgb, var(--gd-color-danger) 88%, #000);
+  --gd-color-danger-active: color-mix(in srgb, var(--gd-color-danger) 78%, #000);
+  --gd-color-danger-disabled: color-mix(in srgb, var(--gd-color-danger) 45%, var(--gd-color-surface));
+  --gd-color-danger-text: #fff;
+  --gd-color-danger-text-disabled: rgb(255 255 255 / 0.7);
+
+  --gd-color-warning-hover: color-mix(in srgb, var(--gd-color-warning) 88%, #000);
+  --gd-color-warning-active: color-mix(in srgb, var(--gd-color-warning) 78%, #000);
+  --gd-color-warning-disabled: color-mix(in srgb, var(--gd-color-warning) 45%, var(--gd-color-surface));
+  --gd-color-warning-text: #fff;
+  --gd-color-warning-text-disabled: rgb(255 255 255 / 0.7);
+
+  /* 插件契约旧名：error 系列指向 danger 系列 */
+  --gd-color-error: var(--gd-color-danger);
+  --gd-color-error-hover: var(--gd-color-danger-hover);
+  --gd-color-error-active: var(--gd-color-danger-active);
+  --gd-color-error-disabled: var(--gd-color-danger-disabled);
+  --gd-color-error-text: var(--gd-color-danger-text);
+  --gd-color-error-text-disabled: var(--gd-color-danger-text-disabled);
+
+  /* ====================
+     调用轨迹（trajectory）五色系（台账角色配色）：
+     user / assistant / reasoning / tool-call / tool-result；明暗双套。
+     组件里以 bg-(--gd-trajectory-*)/15 形态做徽标底，text 直接用本色。
+     ==================== */
+  --gd-trajectory-user: #4f7c8c;
+  --gd-trajectory-assistant: #4f8b74;
+  --gd-trajectory-reasoning: #7a7496;
+  --gd-trajectory-tool-call: #9a7845;
+  --gd-trajectory-tool-result: #567d99;
+  --gd-trajectory-error: #b56b6b;
+  /* 回合轨青灰 accent / diff 新增低饱和绿 */
+  --gd-trajectory-turn-rail: color-mix(in srgb, #5a8a9e 18%, var(--gd-color-sidebar-bg));
+  --gd-trajectory-added: #4f8b74;
+  --gd-trajectory-neutral-bg: color-mix(in srgb, var(--gd-color-text-gray) 14%, var(--gd-color-sidebar-bg));
+
+  /* ====================
+     工作流站条动画 token：统一缓动 + 三档时长，只动 opacity/transform。
+     暗色无需覆盖（引用语义变量）。
+     ==================== */
+  --gd-wf-ease: cubic-bezier(0.22, 0.61, 0.36, 1);
+  --gd-wf-t-fast: 120ms;
+  --gd-wf-t-base: 160ms;
+  --gd-wf-t-ink: 320ms;
+
+  --gd-size-text-base: 14px;
+  --gd-size-text-sm: 14px;
+  /* 小标签档（区标题、角标）。区标题不要用 base：主题预设会把 base 抬到 15px
+     （e-ink / wandering-earth），区标题会因此比它自己的列表行还大。 */
+  --gd-size-text-xs: 12px;
+  --gd-size-rounded-radius: 18px;
+
+  /* ====================
+     字体族与对话 Markdown 排版原语
+     --gd-md-font-size 是排版唯一旋钮：行高、标题阶梯、代码尺寸、块间距全部由它派生。
+     将来做「用户自定义字号」只需覆盖这一个变量（或把它绑到设置项），整段 Markdown
+     会等比放大而不会撑破某处写死的 px。阶梯用「字号 + Npx」而非倍数：12px 与 18px
+     基准下同一倍数会让标题忽大忽小，加法增量在两端都保持合理层级。
+     ==================== */
+  --gd-font-sans:
+    -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB",
+    "Microsoft YaHei", "Helvetica Neue", Helvetica, Arial, sans-serif;
+  --gd-font-mono:
+    ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono",
+    "MesloLGS NF", "JetBrainsMono Nerd Font", "Hack Nerd Font", "Symbols Nerd Font",
+    "Courier New", monospace;
+  /* 终端字体：Nerd Font 必须排在系统等宽字体之前。
+     powerlevel10k 之类的提示符用的是私有区（PUA）图标码点，ui-monospace / SF Mono /
+     Menlo 这些系统字体没有对应字形——它们排在前面时只会画出空心方块（或映射到无关
+     字形），表现为终端里提示符乱码。Nerd Font 放首位后图标才会落到设计为单格宽的
+     Nerd 字形上；机器上没装 Nerd Font 时自动退到后面的原有字体链，行为与改动前一致。 */
+  --gd-font-terminal:
+    "MesloLGS NF", "JetBrainsMono Nerd Font", "Hack Nerd Font", "Symbols Nerd Font",
+    ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono",
+    "Courier New", monospace;
+
+  --gd-md-font-size: var(--gd-size-text-base);
+  --gd-md-font-family: var(--gd-font-sans);
+  /* 标题/加粗默认与正文同族（Qoder 即如此）：以前在此硬换 Segoe UI Variable，
+     会让同一行 Latin 字在中文字体与 Segoe 之间跳字宽。保留钩子供主题覆盖。 */
+  --gd-md-heading-font-family: var(--gd-md-font-family);
+  --gd-md-heading-tracking: -0.025em;
+  /* 绝对尺寸旋钮（不随字号派生） */
+  --gd-md-radius: 8px;
+  --gd-md-inline-code-radius: 4px;
+  --gd-md-code-header-height: 36px;
+  --gd-md-code-max-height: 280px; /* 代码块折叠高度，超出走底部展开条 */
+  /* 相对 --gd-md-font-size 派生的行高/阶梯/间距不在此处：见 markdown.css 顶部的
+     .markdown-text, .custom-code-block 规则。放在 :root 会漏掉容器级覆盖。 */
+
+  /* Markdown 语义色：浅色一处定义，暗色只覆盖确实需要变的项（填充层、分隔线）
+     注意：正文/加粗的颜色不在此列——它由消息气泡（.message-item__card）决定，
+     markdown.css 一律用 inherit，避免思考区等次要语境被强行拉成主文本色。 */
+  --gd-md-text-secondary: var(--gd-color-text-gray);
+  --gd-md-text-tertiary: #8a8a8a; /* 三级文本（h6/代码块图标/占位）：不用 --gd-color-text-disabled，它在暗色下过暗 */
+  --gd-md-accent: var(--gd-color-secondary); /* 链接与引用条共用强调色，主题可换 */
+  --gd-md-fill-secondary: #efefef; /* 表头灰带、图标 hover 底 */
+  --gd-md-fill-tertiary: #f6f6f6; /* 代码块与行内码底（原 --gd-code-block-bg: #f8f8f8） */
+  --gd-md-scrollbar-thumb: rgba(0, 0, 0, 0.2); /* 代码块/表格滚动条滑块 */
+  --gd-md-code-header-text: var(--gd-md-text-secondary);
+  /* 加粗字重旋钮：Qoder 用 500；中文在 500 下偏"灰"，需要更实感时覆盖成 600 */
+  --gd-md-strong-weight: 500;
+  /* 对话列宽（消息列 max-width）：markdown.css 的预览 iframe 与 ChatPanel 的 .chat-column 共用。
+     ChatPage.vue 的 MSG_MAX_WIDTH 在 setup 时用 getComputedStyle 读同一个值，不再各写一份字面量。 */
+  --gd-chat-column-width: 744px;
+  /* 语法高亮色（对齐 Qoder 的 cursor-light 调色板）：highlight.js 出 .hljs-* 类，
+     这里按语义角色上色，两套主题共用同一组类名选择器，不再另写 .dark .hljs-* 分支 */
+  --gd-md-syntax-text: #222a2e;
+  --gd-md-syntax-comment: #8a9498;
+  --gd-md-syntax-keyword: #a15a62;
+  --gd-md-syntax-string: #6f7596;
+  --gd-md-syntax-number: #4a7f96;
+  --gd-md-syntax-function: #a17450;
+  --gd-md-syntax-type: #4a7f96;
+  --gd-md-syntax-property: #6b6f94;
+  --gd-md-syntax-tag: #4a8a72;
+  --gd-md-syntax-punctuation: #6a7378;
+  --gd-md-border: var(--gd-color-border);
+  --gd-md-divider: var(--gd-color-surface-border);
+  --gd-md-list-marker: var(--gd-md-text-secondary);
+
+  /* 布局卡片：内容区圆角卡片 + 卡片外缝隙底色（默认同侧栏色，缝隙融入侧栏） */
+  --gd-layout-card-gap: 4px;
+  --gd-layout-card-radius: 6px;
+  --gd-layout-card-border: var(--gd-color-border);
+  /* 内容卡阴影（实测运行中 Qoder getComputedStyle）：朝左的方向影，投进侧栏缝隙 */
+  --gd-layout-card-shadow: -4px 0 12px -8px rgba(0, 0, 0, 0.1);
+  --gd-color-app-backdrop: var(--gd-color-sidebar-bg);
+
+  /* 磨砂玻璃 token：content-card 的 backdrop-filter 消费。
+     背景透明度由 --content-opacity / 壁纸层单独控制，这里只管模糊强度。 */
+  --gd-glass-blur: 18px;
+  --gd-glass-saturate: 115%;
+
+  /* 一个设备像素 = 多少 CSS px（JS 启动时写入 1/devicePixelRatio，缺省 1px = 100% 缩放）。
+     只用于把关键边界吸附到设备像素网格（当前消费方：.content-card 的底边距），
+     不参与任何视觉尺寸。见 utils/devicePixelGrid.ts */
+  --gd-device-px: 1px;
+
+  /* --gd-color-gray-50: #f9fafb;
+    --gd-color-gray-100: #f3f4f6;
+    --gd-color-gray-200: #e5e7eb;
+    --gd-color-gray-300: #d1d5db;
+    --gd-color-gray-400: #9ca3af;
+    --gd-color-gray-500: #6b7280;
+    --gd-color-gray-600: #4b5563;
+    --gd-color-gray-700: #374151;
+    --gd-color-gray-800: #1f2937;
+    --gd-color-gray-900: #111827;
+    --gd-color-gray-950: #030712; */
+}
+
+html.dark {
+  /* ============================================================
+   * Building Blocks DARK — 黑客风 / 深石板 / 低饱和青灰
+   * 背景不是纯黑，而是带冷青倾向的深石板（#14191c ~ #1d2428）。
+   * 强调色集中在 hue 162–215、chroma ≤ 0.075，柔和不刺眼。
+   * 层次靠亮度阶梯 + 1px 细边框表达，不靠高饱和或强阴影。
+   * ============================================================ */
+
+  /* 主色 - 低饱和青绿（终端绿的高级感版本） */
+  --gd-color-primary: oklch(72% 0.072 166);
+  --gd-color-primary-hover: oklch(78% 0.078 166);
+  --gd-color-primary-active: oklch(66% 0.068 166);
+  --gd-color-primary-disabled: oklch(45% 0.035 166);
+  --gd-color-primary-text: #101617;
+  --gd-color-primary-text-disabled: rgba(16, 22, 23, 0.55);
+
+  /* 主色阶 - 暗色下用于选中底 / 边框 / 状态 */
+  --gd-color-primary-50: oklch(22% 0.018 166);
+  --gd-color-primary-100: oklch(26% 0.026 166);
+  --gd-color-primary-200: oklch(31% 0.034 166);
+  --gd-color-primary-300: oklch(37% 0.042 166);
+  --gd-color-primary-500: oklch(58% 0.062 166);
+  --gd-color-primary-700: oklch(68% 0.072 166);
+  --gd-color-primary-900: oklch(76% 0.068 166);
+  --gd-color-primary-950: oklch(80% 0.062 166);
+
+  /* 副色 - 低饱和钢蓝 */
+  --gd-color-secondary: oklch(68% 0.048 214);
+  --gd-color-secondary-hover: oklch(74% 0.052 214);
+  --gd-color-secondary-active: oklch(62% 0.044 214);
+  --gd-color-secondary-disabled: oklch(40% 0.025 214);
+  --gd-color-secondary-text: #e5ecec;
+  --gd-color-secondary-text-disabled: rgba(229, 236, 236, 0.5);
+
+  /* ====================
+       核心背景色系统 — 深石板，非纯黑
+       ==================== */
+
+  --gd-color-bg: #14191c;
+  --gd-color-surface: #1b2125;
+  --gd-color-surface-subtle: color-mix(in srgb, var(--gd-color-text) 5.5%, var(--gd-color-surface));
+  --gd-color-surface-subtle-hover: color-mix(in srgb, var(--gd-color-text) 10%, var(--gd-color-surface));
+  --gd-color-surface-border: oklch(30% 0.016 200);
+  --gd-color-secondary-surface: #181e21;
+  --gd-plugin-icon-tray-bg: var(--gd-color-bg);
+  --gd-plugin-icon-tray-border: color-mix(in srgb, var(--gd-color-text) 14%, var(--gd-color-surface));
+
+  /* 文本：冷灰白，避免纯白刺眼 */
+  --gd-color-text: #d4dddd;
+  --gd-color-text-gray: #9da9ac;
+  --gd-color-text-disabled: #5d6a6e;
+
+  /* 边框：细冷灰 */
+  --gd-color-border: oklch(34% 0.016 200);
+
+  /* ====================
+       侧边栏 — 比主背景略深一层
+       ==================== */
+  --gd-color-sidebar-bg: #101517;
+  --gd-color-sidebar-bg-active: #243033;
+  --gd-color-sidebar-text-active: var(--gd-color-text);
+  --gd-color-sidebar-bg-hover: #1c2528;
+  --gd-color-sidebar-text-hover: oklch(86% 0.015 166);
+
+  /* 标题栏 */
+  --gd-color-titlebar-bg: var(--gd-color-sidebar-bg);
+
+  /* ====================
+       聊天对话区域
+       ==================== */
+  --gd-color-conversation-bg: var(--gd-color-surface);
+  --gd-color-conversation-text: var(--gd-color-text);
+  --gd-color-conversation-border: var(--gd-color-surface-border);
+  --gd-color-conversation-bg-active: var(--gd-color-sidebar-bg-active);
+  --gd-color-conversation-text-active: var(--gd-color-sidebar-text-active);
+  --gd-color-conversation-bg-hover: var(--gd-color-sidebar-bg-hover);
+  --gd-color-conversation-text-hover: oklch(88% 0.015 166);
+
+  /* 输入框 */
+  --gd-color-input-bg: #1d2529;
+  --gd-color-input-border: #313d41;
+
+  /* 表单控件 token（暗色） */
+  --gd-color-field-text-placeholder: color-mix(in srgb, var(--gd-color-text) 40%, transparent);
+  --gd-color-field-outline-bg: var(--gd-color-input-bg);
+  --gd-color-field-outline-border: var(--gd-color-input-border);
+  --gd-color-field-outline-border-hover: color-mix(in srgb, var(--gd-color-text) 24%, var(--gd-color-input-border));
+  --gd-color-field-bg-hover: color-mix(in srgb, var(--gd-color-text) 9%, var(--gd-color-surface));
+  --gd-color-field-option-bg-hover: color-mix(in srgb, var(--gd-color-text) 11%, var(--gd-color-surface));
+  --gd-color-field-option-bg-selected: var(--gd-color-primary-100);
+
+  /* 模态框 */
+  --gd-color-overlay-bg: var(--gd-color-surface);
+  --gd-color-dialog-bg: #1a2124;
+  --gd-color-dialog-border: var(--gd-color-border);
+  --gd-dialog-shadow: 0 0 0 1px rgba(212, 221, 221, 0.04), 0 12px 40px rgba(0, 0, 0, 0.45);
+  --gd-dialog-overlay-opacity: 0.72;
+
+  /* ====================
+       消息气泡
+       ==================== */
+  --gd-color-bubble-user-bg: #232e31;
+  --gd-color-bubble-user-text: var(--gd-color-text);
+  --gd-color-bubble-user-border: #2e3b3e;
+
+  --gd-color-bubble-assitant-bg: transparent;
+  --gd-color-bubble-assitant-text: var(--gd-color-text);
+  --gd-color-bubble-assitant-border: transparent;
+
+  --gd-size-dialog-rounded-radius: 12px;
+
+  --gd-color-warning: #b08a58;
+  --gd-color-success: #5e9b80;
+  --gd-color-danger: #b76e6e;
+  --gd-color-info: #7f8d92;
+
+  /* 
+    --gd-color-gray-50: #111827;
+    --gd-color-gray-100: #1f2937;
+    --gd-color-gray-200: #374151;
+    --gd-color-gray-300: #4b5563;
+    --gd-color-gray-400: #6b7280;
+    --gd-color-gray-500: #9ca3af;
+    --gd-color-gray-600: #d1d5db;
+    --gd-color-gray-700: #e5e7eb;
+    --gd-color-gray-800: #f3f4f6;
+    --gd-color-gray-900: #f9fafb;
+    --gd-color-gray-950: #ffffff; */
+
+  /* 对话 Markdown（暗色）：比页面底色更亮一档的冷灰填充层 */
+  --gd-md-fill-secondary: #252f33;
+  --gd-md-fill-tertiary: #1f282c;
+  --gd-md-scrollbar-thumb: rgba(212, 221, 221, 0.18);
+  --gd-md-divider: oklch(30% 0.016 200);
+  /* 语法高亮（暗色）：低饱和冷色，避免过度跳跃 */
+  --gd-md-syntax-text: #dbe4e4;
+  --gd-md-syntax-comment: #849296;
+  --gd-md-syntax-keyword: #c98f96;
+  --gd-md-syntax-string: #a5a8c4;
+  --gd-md-syntax-number: #8fbac9;
+  --gd-md-syntax-function: #c9a77f;
+  --gd-md-syntax-type: #8fbac9;
+  --gd-md-syntax-property: #a09fc2;
+  --gd-md-syntax-tag: #8bbfa8;
+  --gd-md-syntax-punctuation: #aab6b9;
+
+  /* 布局卡片（暗色）：同几何，冷灰投影 */
+  --gd-layout-card-border: var(--gd-color-border);
+  --gd-layout-card-shadow: -4px 0 12px -8px rgba(0, 0, 0, 0.4);
+
+  /* 磨砂玻璃（暗色）：稍强模糊，透出深石板底层 */
+  --gd-glass-blur: 22px;
+  --gd-glass-saturate: 120%;
+
+  /* 调用轨迹五色系（暗色）：低饱和版本 */
+  --gd-trajectory-user: #7ba7b8;
+  --gd-trajectory-assistant: #6fb79a;
+  --gd-trajectory-reasoning: #9a94b6;
+  --gd-trajectory-tool-call: #bd9a68;
+  --gd-trajectory-tool-result: #79a9c0;
+  --gd-trajectory-error: #c58383;
+  --gd-trajectory-turn-rail: color-mix(in srgb, #6f9db0 24%, var(--gd-color-sidebar-bg));
+  --gd-trajectory-added: #6fb79a;
+  --gd-trajectory-neutral-bg: color-mix(in srgb, var(--gd-color-text-gray) 14%, var(--gd-color-sidebar-bg));
+}
+
+:root {
+  /* 标题栏样式变量 */
+  --gd-titlebar-text-color: #222a2e;
+  --gd-titlebar-hover-bg: rgba(34, 42, 46, 0.06);
+
+  /* 窗口控制按钮（最小化/最大化/关闭）配色，主题可按需覆盖 */
+  --gd-window-controls-color: var(--gd-color-text);
+  --gd-window-controls-hover-bg: var(--gd-titlebar-hover-bg);
+  --gd-window-controls-hover-color: var(--gd-window-controls-color);
+
+  /* 流式波纹动画配色 */
+  --gd-shimmer-base: #8a999d;
+  --gd-shimmer-highlight: #c8d2d2;
+}
+
+html.dark {
+  /* 标题栏暗色模式样式变量 */
+  --gd-titlebar-text-color: var(--gd-color-text);
+  --gd-titlebar-hover-bg: rgba(212, 221, 221, 0.055);
+
+  /* 窗口控制按钮（最小化/最大化/关闭）暗色默认配色 */
+  --gd-window-controls-color: #849094;
+  --gd-window-controls-hover-bg: var(--gd-titlebar-hover-bg);
+  --gd-window-controls-hover-color: var(--gd-window-controls-color);
+
+  /* 流式波纹动画配色（暗色模式） */
+  --gd-shimmer-base: #5f7075;
+  --gd-shimmer-highlight: #a8b9bb;
+}
+
+/* @theme {
+    --gd-color-primary: var(--gd-color-primary);
+    --gd-color-primary-50: var(--gd-color-primary-50);
+    --gd-color-primary-100: var(--gd-color-primary-100);
+    --gd-color-primary-200: var(--gd-color-primary-200);
+    --gd-color-primary-300: var(--gd-color-primary-300);
+    --gd-color-primary-400: var(--gd-color-primary-400);
+    --gd-color-primary-500: var(--gd-color-primary-500);
+    --gd-color-primary-600: var(--gd-color-primary-600);
+    --gd-color-primary-700: var(--gd-color-primary-700);
+    --gd-color-primary-800: var(--gd-color-primary-800);
+    --gd-color-primary-900: var(--gd-color-primary-900);
+
+    --gd-color-surface: var(--gd-color-surface);
+} */
+
+* {
+  box-sizing: border-box;
+  outline: none !important;
+}
+
+body {
+  color: #222;
+  height: 100vh;
+  margin: 0;
+  padding: 0;
+  font-family: var(--gd-font-sans);
+  overflow: hidden;
+  /* 给 body 设置相对定位，创建 stacking context，使 backdrop-filter 能正确工作 */
+  position: relative;
+  /* 透明背景，让 backdrop-filter 能透出背后的内容 */
+  background: transparent;
+}
+
+/* body::before 作为全局壁纸层（清晰，不模糊） */
+body::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  background-image: var(--wallpaper-image, none);
+  background-size: cover;
+  background-position: center;
+  background-repeat: no-repeat;
+  /* 壁纸加载完成后淡入，避免闪烁 */
+  opacity: 0;
+  transition: opacity 2s ease;
+}
+
+/* 壁纸加载完成后显示 */
+html.wallpaper-loaded body::before {
+  opacity: 1;
+}
+
+/* 壁纸暗色遮罩：只为压暗壁纸，必须 gating 在 wallpaper-loaded 上——
+   否则无壁纸时常驻渲染，把 body::after 之下的 html 背景（app-backdrop）压暗，
+   卡片缝隙透出的就是 40% 黑罩下的底色（暗色 #1f1f1f→#121212），而侧栏在
+   #app 内自绘不透明背景不受影响 → 缝隙与侧栏不同色 */
+html.wallpaper-loaded.dark body::after {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  background: rgba(0, 0, 0, 0.4);
+  pointer-events: none;
+}
+
+/* 壁纸亮色遮罩：同上 gating（浅色 15% 白罩差异仅 1/255 不可见，
+   统一 gating 保持两模式语义一致） */
+html.wallpaper-loaded:not(.dark) body::after {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  background: rgba(255, 255, 255, 0.15);
+  pointer-events: none;
+}
+
+.dark body {
+  color: var(--gd-color-text);
+}
+
+body,
+html,
+#app,
+.n-config-provider {
+  width: 100%;
+  height: 100%;
+  /* 确保背景透明，让 body 的 backdrop-filter 效果能透出 */
+  background: transparent !important;
+}
+
+html {
+  background: var(--gd-color-app-backdrop) !important;
+}
+
+/* 内容区卡片：小边距圆角卡片，缝隙透出 --gd-color-app-backdrop（默认同侧栏色）。
+   方向化边距：左/右/下各 4px（左缝与侧栏同色，展开时视觉融入侧栏；收起侧栏时
+   防止卡片贴住左窗沿）；Electron-Windows 顶部为 0（标题栏行已提供分隔），
+   Web/Mac 顶部留缝防吸顶。
+   父容器是 block，h-full 与 margin 叠加会溢出，故高度用 calc 扣除纵向边距。
+
+   边框不占布局、底边距按设备像素吸附（两条都与"底部半行泄漏"有关，见
+   docs/输入区底部泄漏与sticky抖动-亚像素专项留档.md）：
+   1) 边框画在 ::after 环里而不是 border：1px 边框在 125%/150% 缩放下宽 1.25/1.5 个
+      设备像素，会把卡片**内边**推到设备像素之间。窗口 CSS 高本身是小数（物理 ÷ dpr），
+      视口底边却是设备整数，所以只要"卡片底边 → 视口底边"的偏移是设备像素整数倍，
+      卡片内边（= 消息滚动口底边 = 输入区 sticky 底边）就落在设备网格上：
+      滚动内容被裁在整数边界、输入区遮罩也盖到整数边界 → 不存在"半行"，泄漏不可能发生。
+   2) --gd-device-px（= 1/dpr，JS 写一次）把 4px 底边距往上抬到设备网格上，
+      于是任意缩放（含 110% 这类没有整数倍关系的档）都成立；不支持 round() 的引擎
+      退回设计值 4px，那时 100/125/150/175/200%（都是 25% 的整数倍，4×dpr 为整数）
+      仍然落在网格上。 */
+.content-card {
+  position: relative;
+  z-index: 1;
+  margin: 0 var(--gd-layout-card-gap) var(--gd-layout-card-gap);
+  height: calc(100% - var(--gd-layout-card-gap));
+  border-radius: var(--gd-layout-card-radius);
+  /* 磨砂玻璃：背景模糊叠在 .content-clear-wallpaper 的半透明层之上，
+     透出底层冷灰/壁纸。背景色不在此设置（由 content-clear-wallpaper 的
+     --content-opacity 控制），只加 blur。拖拽时由 gd-resizing 关闭。 */
+  backdrop-filter: blur(var(--gd-glass-blur)) saturate(var(--gd-glass-saturate));
+  -webkit-backdrop-filter: blur(var(--gd-glass-blur)) saturate(var(--gd-glass-saturate));
+  box-shadow: var(--gd-layout-card-shadow);
+  transition: box-shadow 0.3s ease;
+}
+
+@supports (width: round(up, 1px, 1px)) {
+  .content-card {
+    --card-bottom-gap: round(up, var(--gd-layout-card-gap), var(--gd-device-px));
+    margin-bottom: var(--card-bottom-gap);
+    height: calc(100% - var(--card-bottom-gap));
+  }
+}
+
+/* 卡片边框：::after 覆盖环（不占布局，替代 border）。
+   必须画在内容之上（输入区 z-30 / 概览 z-20 / 覆盖层更低），否则输入区底部的实色遮罩
+   会把中段边框盖掉、线看起来是断的；pointer-events:none 保证不挡点击。 */
+.content-card::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border: 1px solid var(--gd-layout-card-border);
+  border-radius: inherit;
+  pointer-events: none;
+  z-index: 40;
+}
+
+/* 侧栏收起后卡片左侧无相邻面板，方向影失去意义，直接去掉（边框保留） */
+.content-card.sidebar-collapsed {
+  box-shadow: none;
+}
+
+/* 顶部留缝时高度同时扣掉吸附后的底边距（--card-bottom-gap 未定义时回退设计值） */
+html:not(.platform-win) .content-card {
+  margin-top: var(--gd-layout-card-gap);
+  height: calc(100% - var(--gd-layout-card-gap) - var(--card-bottom-gap, var(--gd-layout-card-gap)));
+}
+
+/* macOS：窗口圆角由系统以连续曲率（squircle）绘制，CSS border-radius 的圆弧无法贴合；
+   4px 缝隙 + 6px 圆角会让内容卡片的上/右/下角与窗口角错位。这里取消卡片的外边距、圆角、
+   外阴影与整圈描边，让内容满铺到窗口边缘，由系统裁剪出与窗口一致的圆角；
+   侧栏与内容底色接近（浅 #f6f6f6/#fdfdfd、深 #1f1f1f/#222），仅保留 1px 左分隔线。
+   本规则必须排在 html:not(.platform-win) 之后——两者特异度相同，靠源码顺序取胜。 */
+html.platform-mac .content-card {
+  margin: 0;
+  height: 100%;
+  border-radius: 0;
+  box-shadow: none;
+}
+html.platform-mac .content-card::after {
+  border: none;
+  border-left: 1px solid var(--gd-layout-card-border);
+}
+/* 侧栏收起后卡片左缘即窗口左缘，左分隔线失去意义 */
+html.platform-mac .content-card.sidebar-collapsed::after {
+  display: none;
+}
+
+#app {
+  position: relative;
+  z-index: 1;
+}
+
+/* 确保 App.vue 内的 flex 容器在毛玻璃层之上 */
+.flex.flex-col.h-full {
+  position: relative;
+  z-index: 1;
+}
+
+/* ==========================================
+   壁纸透明度工具类
+   ========================================== */
+
+/* 侧边栏透明背景 */
+.sidebar-transparent-bg {
+  background-color: color-mix(
+    in srgb,
+    var(--gd-color-sidebar-bg) calc(var(--sidebar-opacity, 1) * 100%),
+    transparent
+  ) !important;
+}
+
+/* 标题栏背景使用独立变量（默认同侧栏色；主题可单独定制，
+   如 famicom 的红色顶条）。特异度高于 .sidebar-transparent-bg */
+.custom-titlebar.sidebar-transparent-bg {
+  background-color: color-mix(
+    in srgb,
+    var(--gd-color-titlebar-bg) calc(var(--sidebar-opacity, 1) * 100%),
+    transparent
+  ) !important;
+}
+
+/* 内容区透明背景 */
+.content-transparent-bg {
+  background-color: color-mix(
+    in srgb,
+    var(--gd-color-bg) calc(var(--content-opacity, 1) * 100%),
+    transparent
+  ) !important;
+}
+
+/* 内容区半透明背景层，透出 body::before 的清晰壁纸 */
+.content-clear-wallpaper {
+  position: relative;
+  overflow: hidden;
+  background-color: color-mix(
+    in srgb,
+    var(--gd-color-bg) calc(var(--content-opacity, 1) * 100%),
+    transparent
+  ) !important;
+}
+
+.app-text-light-color {
+  color: var(--primary-text-light-color);
+}
+
+#nprogress {
+  z-index: 9999 !important;
+  position: fixed !important;
+}
+
+/* 修改进度条颜色 */
+#nprogress .bar {
+  background: var(--gd-color-primary) !important;
+  /* 红色 */
+  height: 3px !important;
+}
+
+/* 修改进度条尖角阴影 */
+#nprogress .peg {
+  box-shadow:
+    0 0 10px var(--gd-color-primary),
+    0 0 5px var(--gd-color-primary) !important;
+}
+
+/* 修改圆形加载器颜色（如果启用） */
+#nprogress .spinner-icon {
+  border-top-color: var(--gd-color-primary) !important;
+  border-left-color: var(--gd-color-primary) !important;
+}
+
+/* 动画效果 */
+@keyframes fadeIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes fadeInUp {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes slideInRight {
+  from {
+    opacity: 0;
+    transform: translateX(16px);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+/* ==========================================
+   全局滚动条美化样式
+   适用于所有可滚动元素
+   ========================================== */
+*::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+*::-webkit-scrollbar-track {
+  background: transparent;
+  margin: 2px;
+}
+
+*::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+*::-webkit-scrollbar-thumb {
+  border: 1px solid transparent;
+  background-color: rgba(0, 0, 0, 0.15);
+  border-radius: 8px;
+  /* border: 1px solid transparent; */
+  background-clip: content-box;
+}
+
+*::-webkit-scrollbar-thumb:hover {
+  background-color: rgba(0, 0, 0, 0.25);
+  cursor: pointer;
+}
+
+/* 暗色模式下的滚动条样式 */
+html.dark *::-webkit-scrollbar-thumb {
+  background-color: rgba(255, 255, 255, 0.15);
+}
+
+html.dark *::-webkit-scrollbar-thumb:hover {
+  background-color: rgba(255, 255, 255, 0.25);
+}
+
+/* ===== Terminal xterm viewport =====
+   必须覆盖 xterm.css 的默认纯黑背景（.xterm-viewport background #000）：
+   项目滚动条 thumb 是半透明黑 rgba(0,0,0,0.15)，叠在黑背景上会完全不可见，
+   看起来像"默认黑色滚动条"。滚动条样式本身走全局规则，这里只处理布局与背景。
+ */
+.terminal-panel .xterm-viewport {
+  /* background-color: var(--gd-color-bg, #fff) !important; */
+  overflow-x: hidden !important;
+  overflow-y: scroll !important;
+  scrollbar-gutter: stable !important;
+}
+
+html.dark .terminal-panel .xterm-viewport {
+  background-color: var(--gd-color-bg, #1e1e1e) !important;
+}
+
+/* GdDialog styles are scoped in GdDialog.vue. */
+
+/* ===== GdTooltip — lightweight singleton tooltip ===== */
+.l-tooltip {
+  --gd-tooltip-bg: #303133;
+  --gd-tooltip-text: #fff;
+  /* 进出场：默认隐藏态，--visible 切换（show/hide 由 tooltip.ts 驱动 class 而非 display） */
+  opacity: 0;
+  transform: translateY(2px);
+  transition: opacity var(--gd-motion-duration-fast) var(--gd-motion-ease-out),
+    transform var(--gd-motion-duration-fast) var(--gd-motion-ease-out);
+}
+.l-tooltip--visible {
+  opacity: 1;
+  transform: translateY(0);
+}
+.l-tooltip[data-effect="light"] {
+  --gd-tooltip-bg: #fff;
+  --gd-tooltip-text: #303133;
+}
+
+.l-tooltip__content {
+  display: block;
+  background: var(--gd-tooltip-bg);
+  color: var(--gd-tooltip-text);
+  font-size: 12px;
+  /* 整数行高：12 × 1.4 = 16.8px 会让提示文字基线落在设备像素之间 */
+  line-height: 18px;
+  padding: 5px 11px;
+  border-radius: 4px;
+  max-width: 300px;
+  word-break: break-word;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.15);
+}
+
+.l-tooltip__arrow {
+  position: absolute;
+  width: 0;
+  height: 0;
+  border: 5px solid transparent;
+}
+
+.l-tooltip[data-placement="top"] .l-tooltip__arrow {
+  bottom: -5px;
+  left: 50%;
+  transform: translateX(-50%);
+  border-top-color: var(--gd-tooltip-bg);
+  border-bottom: 0;
+}
+
+.l-tooltip[data-placement="bottom"] .l-tooltip__arrow {
+  top: -5px;
+  left: 50%;
+  transform: translateX(-50%);
+  border-bottom-color: var(--gd-tooltip-bg);
+  border-top: 0;
+}
+
+.l-tooltip[data-placement="left"] .l-tooltip__arrow {
+  right: -5px;
+  top: 50%;
+  transform: translateY(-50%);
+  border-left-color: var(--gd-tooltip-bg);
+  border-right: 0;
+}
+
+.l-tooltip[data-placement="right"] .l-tooltip__arrow {
+  left: -5px;
+  top: 50%;
+  transform: translateY(-50%);
+  border-right-color: var(--gd-tooltip-bg);
+  border-left: 0;
+}
+
+/* Auto-colored avatar: set --avatar-hue via inline style */
+.avatar-auto {
+  background: hsl(var(--avatar-hue, 0), 55%, 90%);
+  color: hsl(var(--avatar-hue, 0), 50%, 40%);
+}
+html.dark .avatar-auto {
+  background: hsl(var(--avatar-hue, 0), 30%, 22%);
+  color: hsl(var(--avatar-hue, 0), 45%, 68%);
+}
+
+/* ==================== 移动端适配（html.mobile 门控，Electron 永不命中） ==================== */
+
+/* 页面头部行（标题 + 按钮组）：flex-row + shrink-0 按钮组在窄屏会把标题列挤成"一字一行"。
+   目标结构（知识库/Skills/机器人管理页通用）：
+   <div class="... md:max-w-260 ...">          ← 容器本身也是头部行（justify-between 直接写在它身上）
+     <div class="min-w-0">标题+副标题</div>
+     <div class="flex items-center gap-2 shrink-0">按钮组</div>
+   移动端：容器改为纵向堆叠；按钮组换行铺满 */
+html.mobile .md\:max-w-260.flex.items-center.justify-between {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0.75rem;
+}
+
+html.mobile .md\:max-w-260.flex.items-center.justify-between > .shrink-0 {
+  flex-wrap: wrap;
+  justify-content: flex-start;
+}
+
+html.mobile .md\:max-w-260.flex.items-center.justify-between .gd-input {
+  width: 100% !important;
+  flex: 1 1 120px;
+}
+
+/* 子级头部行（头部行嵌在内容容器里，而非容器本身）：同样堆叠 */
+html.mobile .md\:max-w-260 .flex.items-center.justify-between.gap-4,
+html.mobile .skills-page .flex.items-center.justify-between.gap-4 {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0.75rem;
+}
+
+html.mobile .md\:max-w-260 .flex.items-center.justify-between.gap-4 > .shrink-0,
+html.mobile .skills-page .flex.items-center.justify-between.gap-4 > .shrink-0 {
+  flex-wrap: wrap;
+  justify-content: flex-start;
+}
+
+html.mobile .md\:max-w-260 .flex.items-center.justify-between.gap-4 .gd-input {
+  width: 100% !important;
+  flex: 1 1 120px;
+}
+
+/* 网格（知识库/定时任务 300px 最小列宽卡片、插件/Skills/MCP 行列表）：移动端强制单列。
+   这里必须写 minmax(0, 1fr) 而不是 1fr：
+   1fr == minmax(auto, 1fr)，轨道最小值 = 网格项的 min-content。插件/Skills 行里的
+   名称与描述是 truncate（white-space: nowrap），min-content 就是整句宽度（400px+），
+   轨道会被撑到 600px 以上 → 内容区冒出横向滚动条，文案既不换行也不省略。
+   Tailwind 的 grid-cols-1 本来就是 minmax(0, 1fr)，覆盖时不要退回 1fr。 */
+html.mobile .md\:max-w-260 .grid {
+  grid-template-columns: minmax(0, 1fr) !important;
+}
+
+/* 分组/工作目录选择按钮行（聊天输入区上方）：允许换行，不再溢出裁剪 */
+html.mobile .flex.items-center.gap-1\.5.flex-wrap,
+html.mobile .flex.items-center.flex-wrap {
+  flex-wrap: wrap;
+}
+
+/* 设置页左侧分类导航列：移动端改为顶部横向滚动条 */
+html.mobile .settings-nav-vertical {
+  flex-direction: row;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+/* 插件/Skills/MCP 行列表的描述（PluginListRow）：桌面单行省略，移动端最多折行 2 行。
+   窄屏下把整段描述压成一行省略号几乎读不到信息，折两行更实用；名称仍保持单行省略，
+   避免行高跳动。行根节点已带 min-w-0，轨道可压缩，这里换行不会再把列顶宽 */
+html.mobile .plugin-row-desc {
+  white-space: normal;
+  overflow-wrap: break-word;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+
+/* 对话区两侧留白：ChatPanel 的 ScrollContainer 用 px-5（左右各 20px），消息正文与输入框
+   都从它继承同一份水平内缩。手机上 40px 的横向留白接近 10% 屏宽，正文/输入区被挤窄，
+   移动端收到 10px（约等于输入框自身左右内边距的量级，视觉上贴边但不顶屏）。
+   纵向留白不动——末回合 25px 尾距与 .chat-messages 的 20px 下内边距是状态胶囊的避让位，
+   收掉会压住最后一条消息 */
+html.mobile .chat-scroll-container {
+  padding-left: 10px;
+  padding-right: 10px;
+}
+
+/* 触屏命中区：header-icon-btn 与工具按钮扩到 ≥40px（伪元素外扩） */
+html.mobile.touch .header-icon-btn {
+  position: relative;
+}
+
+html.mobile.touch .header-icon-btn::after {
+  content: '';
+  position: absolute;
+  inset: -8px;
+}
+
+/* tabs 移动端：tab 可横向滚动不换行挤压（GdTabs 容器自带 overflow-x-auto） */
+html.mobile .gd-tabs {
+  overflow-x: auto;
+}
+
+/* 设置页表单卡片行（标签列 + 控件）：移动端纵向堆叠，控件占满行宽 */
+html.mobile .md\:max-w-220 .flex.items-center.justify-between,
+html.mobile .md\:max-w-220 .px-4.py-3\.5.flex.items-center.justify-between {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0.5rem;
+}
+
+html.mobile .md\:max-w-220 .flex.items-center.justify-between > .shrink-0 {
+  width: 100%;
+  max-width: none;
+}
+
+/* ChatInputToolbar（工作目录/远程目录/分组按钮行）：3 按钮 nowrap 的 min-content
+   会把整个内容区顶到 440px+ 溢出视口。移动端允许换行，按钮文案可截断 */
+html.mobile .content-card .-mb-4.pb-5 {
+  flex-wrap: wrap;
+  row-gap: 0.25rem;
+}
+
+html.mobile .workspace-btn {
+  max-width: 9.5rem;
+}
+
+html.mobile .workspace-btn span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 会话/分组操作按钮：桌面 hover 才显示（opacity-0 + group-hover），
+   触屏没有 hover——移动端常显（降低透明度不抢标题） */
+html.mobile .opacity-0.pointer-events-none.group-hover\:opacity-100,
+html.mobile .opacity-0.group-hover\:opacity-100,
+html.mobile .opacity-0.group-hover\/mode-row\:opacity-100 {
+  opacity: 0.55;
+  pointer-events: auto;
+}
+
+/* 分组标题的"图标 ↔ 箭头"是 absolute inset-0 叠放互换（图标常显、hover 淡出，
+   箭头仅 hover 显示），侧栏分组与消息工具分组共用同一结构。触屏没有 hover，
+   且上面的常显规则会把箭头也点亮，两者同时可见就叠在一起——在图标盒
+   （span.relative，全项目仅这两处使用）内禁用互换：图标常显、箭头隐藏。
+   作用域限定图标盒，不影响分组行右侧的"…"操作按钮 */
+html.mobile .group span.relative .group-hover\:opacity-0 {
+  opacity: 1;
+}
+
+html.mobile .group span.relative .opacity-0.group-hover\:opacity-100 {
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* 会话操作触发按钮命中区扩大（桌面 28px 偏小） */
+html.mobile.touch .session-action-trigger {
+  position: relative;
+  padding: 0.5rem;
+}
+
+/* ChatInput 工具按钮（28px）：触屏伪元素外扩命中区到 ≥44px */
+html.mobile.touch .tool-btn {
+  position: relative;
+}
+
+html.mobile.touch .tool-btn::after {
+  content: '';
+  position: absolute;
+  inset: -8px;
+}
+
+/* 移动端内容卡片满铺（对齐 macOS 的处理）：Web 桌面版的 4px 卡片缝隙在手机上
+   只是一圈无用留白，去掉外边距/圆角/外阴影/描边，内容铺满视口。
+   必须排在 html:not(.platform-win) / html.platform-mac 之后（同特异度靠顺序取胜） */
+html.mobile .content-card {
+  margin: 0;
+  height: 100%;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+html.mobile .content-card::after {
+  border: none;
+}
+
+/* ====================
+   拖拽/缩放期间的绘制降级（html.gd-resizing，由 composables/useResizeActivity 挂载）
+
+   拖分割条、拖侧栏把手、缩放窗口时每帧都在改布局宽度，下列「常驻成本」会被乘上
+   60 次/秒，而它们在「手正在动」的瞬间没有观察价值：
+   - 无限 shimmer / 脉冲 / 旋转动画：改 background-position 或 transform，每帧重绘；
+   - backdrop-filter：每帧重算背后像素的模糊；
+   - 大面积 clip-path / mask：每帧重建裁剪表面。
+
+   只在手势期间生效，松手 150ms 后自动恢复，视觉上只在拖动中降级。
+   选择器全部写成具体类名而非 `*`：全局通配会在切换瞬间让整棵样式树失效重算，
+   反而制造一次长任务。新增常驻动画时把类名补进这里。
+   ==================== */
+html.gd-resizing .turn-placeholder__line,
+html.gd-resizing .ts-dot-matrix,
+html.gd-resizing .animate-spin,
+html.gd-resizing .animate-pulse,
+html.gd-resizing .shimmer-text {
+  animation-play-state: paused !important;
+}
+
+html.gd-resizing .backdrop-blur-xl,
+html.gd-resizing .content-card {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+/* ====================
+   动效可及性兜底：系统开启「减少动态效果」时全部过渡/动画即时到位。
+   统一兜底优于逐组件 motion-reduce（覆盖第三方/未来新增也无需记得处理）
+   ==================== */
+@media (prefers-reduced-motion: reduce) {
+
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

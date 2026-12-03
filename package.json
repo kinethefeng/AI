@@ -1,0 +1,361 @@
+{
+  "name": "building-blocks",
+  "version": "1.0.12",
+  "description": "Building Blocks - Local-first AI Workbench with Web and Electron support",
+  "private": true,
+  "main": "electron/dist/main.js",
+  "packageManager": "pnpm@11.7.0",
+  "scripts": {
+    "preinstall": "node scripts/ensure-pnpm.js",
+    "dev:web": "pnpm --dir frontend run dev",
+    "dev:backend": "pnpm --dir backend-ts run start:dev",
+    "dev:backend:electron": "pnpm --dir backend-ts run start:dev:electron",
+    "kill:web": "kill-port.bat 5173",
+    "kill:backend": "kill-port.bat 3000",
+    "kill:electron": "node scripts/kill-dev-electron.js",
+    "kill:ports": "kill-port.bat --list 5173 3000",
+    "kill:dev": "node scripts/kill-dev-electron.js && kill-port.bat 5173 3000",
+    "dev:electron": "pnpm run build:electron-ts && concurrently \"pnpm --dir frontend run dev\" \"wait-on http://localhost:5173 && cross-env NODE_ENV=development GUADA_DEV_DATA=1 electron .\"",
+    "dev:prod-debug": "pnpm run build:electron-ts && cross-env ELECTRON=true pnpm --dir frontend run build && cross-env GUADA_PROD_DEBUG=1 USE_STATIC_FRONTEND=true DEBUG_MODE=true PORT=0 NODE_ENV=development electron .",
+    "build:web": "pnpm --dir frontend run build",
+    "lint": "pnpm --dir frontend run lint",
+    "build:backend": "pnpm --dir backend-ts run build",
+    "build:python-bricks": "node scripts/build-python-bricks.js",
+    "verify:python-bricks": "node scripts/build-python-bricks.js --check",
+    "test:python-bricks": "node --test scripts/test-python-bricks.js",
+    "build:capability-packs": "node scripts/build-capability-packs.js",
+    "verify:capability-packs": "node scripts/build-capability-packs.js --check",
+    "test:capability-packs": "node --test scripts/test-capability-packs.js",
+    "verify:license-boundary": "node scripts/verify-license-boundary.js",
+    "build:enterprise": "node scripts/build-enterprise.js",
+    "verify:enterprise-package": "node scripts/build-enterprise.js --check",
+    "build:frontend": "pnpm --dir frontend run build",
+    "build:electron-ts": "cd electron && tsc",
+    "build:ivya-bundle": "node scripts/build-ivya-bundle.js",
+    "rebuild:backend-native": "node scripts/rebuild-native.js",
+    "patch:watcher": "node scripts/patch-parcel-watcher.mjs",
+    "rebuild:backend-native:electron": "node scripts/rebuild-native-electron.js",
+    "optimize:electron-deps": "node scripts/optimize-electron-deps.js",
+    "optimize:electron-deps:mac": "cross-env SHARP_TARGET_PLATFORMS=darwin node scripts/optimize-electron-deps.js",
+    "optimize:electron-deps:linux": "cross-env SHARP_TARGET_PLATFORMS=linux node scripts/optimize-electron-deps.js",
+    "optimize:electron-deps:win-linux": "cross-env SHARP_TARGET_PLATFORMS=win32,linux node scripts/optimize-electron-deps.js",
+    "optimize:electron-deps:all": "cross-env SHARP_TARGET_PLATFORMS=win32,linux,darwin node scripts/optimize-electron-deps.js",
+    "compare:deps-size": "node scripts/compare-node-modules-size.js",
+    "analyze:modules": "node scripts/analyze-module-size.js",
+    "verify:electron-setup": "node scripts/verify-electron-setup.js",
+    "verify:asar": "node scripts/verify-asar-layout.js",
+    "verify:packaged": "node scripts/verify-packaged-backend.js",
+    "build:sidecar": "node scripts/build-sidecar.js",
+    "verify:sidecar": "node scripts/verify-sidecar.js",
+    "test:browser-snapshot:unit": "cd electron && tsc && cd .. && node scripts/test-accessibility-snapshot.js",
+    "test:browser-snapshot:fixture": "cd electron && tsc && cd .. && node scripts/run-electron.cjs scripts/test-browser-snapshot-electron.js",
+    "test:browser-snapshot:bilibili": "cd electron && tsc && cd .. && node scripts/run-electron.cjs scripts/test-browser-snapshot-electron.js https://www.bilibili.com/",
+    "test:browser-actions": "pnpm run build:electron-ts && node scripts/run-electron.cjs scripts/test-browser-actions-electron.js",
+    "test:browser-locators": "pnpm run build:electron-ts && node scripts/run-electron.cjs scripts/test-browser-locators-electron.js",
+    "test:browser-screenshot-occlusion": "pnpm run build:electron-ts && node scripts/run-electron.cjs scripts/test-browser-screenshot-occlusion-electron.js",
+    "test:browser-dialogs-downloads": "pnpm run build:electron-ts && node scripts/run-electron.cjs scripts/test-browser-dialogs-downloads-electron.js",
+    "test:webview-hit-test": "pnpm run build:electron-ts && node scripts/run-electron.cjs scripts/test-webview-hit-test-electron.js",
+    "test:renderable-lease": "pnpm run build:electron-ts && node scripts/test-renderable-lease.js",
+    "test:pet-window": "pnpm run build:electron-ts && node scripts/test-pet-window.js",
+    "test:pet-window:electron": "pnpm run build:electron-ts && node scripts/run-electron.cjs scripts/test-pet-window-electron.js",
+    "test:pet-controller:electron": "pnpm run build:electron-ts && node scripts/run-electron.cjs scripts/test-pet-controller-electron.js",
+    "test:pet-atlas": "node scripts/test-pet-atlas.mjs",
+    "test:pet-atlas:electron": "pnpm run build:electron-ts && node scripts/run-electron.cjs scripts/test-pet-atlas-electron.js",
+    "test:pet-import": "pnpm run build:electron-ts && node scripts/test-pet-import.js",
+    "test:pet-state": "node scripts/test-pet-state-passthrough.js",
+    "test:pet-uninstall": "pnpm run build:electron-ts && node scripts/test-pet-uninstall.js",
+    "test:pet-resume:electron": "pnpm run build:electron-ts && node scripts/run-electron.cjs scripts/test-pet-resume-electron.js",
+    "test:pet-stale-drag:electron": "pnpm run build:electron-ts && node scripts/run-electron.cjs scripts/test-pet-stale-drag-electron.js",
+    "test:pet-heartbeat:electron": "pnpm run build:electron-ts && node scripts/run-electron.cjs scripts/test-pet-heartbeat-electron.js",
+    "test:pet-click-through:electron": "pnpm run build:electron-ts && node scripts/run-electron.cjs scripts/test-pet-click-through-electron.js",
+    "test:pet-ignore:electron": "pnpm run build:electron-ts && node scripts/run-electron.cjs scripts/test-pet-ignore-electron.js",
+    "bake:pet-assets": "node scripts/bake-pet-assets.mjs",
+    "pet:validate": "node scripts/validate-pet-atlas.mjs",
+    "pet:adopt": "node scripts/adopt-codex-pet.mjs",
+    "pet:export": "node scripts/export-codex-pet.mjs",
+    "test:webview-navigation-crash": "node --test --test-concurrency=1 scripts/test-webview-navigation-crash.js",
+    "test:electron-bootstrap": "node --test scripts/test-electron-bootstrap.js",
+    "test:epipe-log-loop": "node scripts/test-epipe-log-loop.js",
+    "test:computer-sidecar": "node --test scripts/test-computer-sidecar.js",
+    "test:computer-sidecar:electron": "pnpm run build:electron-ts && node scripts/run-electron.cjs scripts/test-computer-sidecar-electron.js",
+    "build:electron:clean": "node scripts/clean-release.js",
+    "build:electron:pre": "pnpm run build:electron:clean && pnpm run build:electron-ts",
+    "build:electron:backend": "node scripts/build-electron-backend.js",
+    "build:electron:frontend": "cross-env ELECTRON=true pnpm --dir frontend run build",
+    "build:electron:package": "cross-env ELECTRON_MIRROR=https://npmmirror.com/mirrors/electron/ ELECTRON_BUILDER_BINARIES_MIRROR=https://npmmirror.com/mirrors/electron-builder-binaries/ WIN_CSC_IDENTITY_AUTO_DISCOVERY=false ELECTRON=true electron-builder",
+    "build:electron:package:mac": "cross-env ELECTRON_MIRROR=https://npmmirror.com/mirrors/electron/ ELECTRON_BUILDER_BINARIES_MIRROR=https://npmmirror.com/mirrors/electron-builder-binaries/ WIN_CSC_IDENTITY_AUTO_DISCOVERY=false ELECTRON=true electron-builder --mac",
+    "build:electron:package:mac:sign": "cross-env ELECTRON_MIRROR=https://npmmirror.com/mirrors/electron/ ELECTRON_BUILDER_BINARIES_MIRROR=https://npmmirror.com/mirrors/electron-builder-binaries/ node scripts/package-mac-signed.js",
+    "build:electron:mac:sign": "pnpm run build:electron:pre && concurrently --names BACKEND,FRONTEND \"pnpm run build:electron:backend\" \"pnpm run build:electron:frontend\" && pnpm run build:electron:package:mac:sign",
+    "build:electron:package:dir": "cross-env ELECTRON_MIRROR=https://npmmirror.com/mirrors/electron/ ELECTRON_BUILDER_BINARIES_MIRROR=https://npmmirror.com/mirrors/electron-builder-binaries/ WIN_CSC_IDENTITY_AUTO_DISCOVERY=false ELECTRON=true electron-builder --dir",
+    "build:electron": "pnpm run build:electron:pre && concurrently --names BACKEND,FRONTEND \"pnpm run build:electron:backend\" \"pnpm run build:electron:frontend\" && pnpm run build:electron:package",
+    "build:electron:mac": "pnpm run build:electron:pre && concurrently --names BACKEND,FRONTEND \"pnpm run build:electron:backend\" \"pnpm run build:electron:frontend\" && pnpm run build:electron:package:mac",
+    "build:electron:dir": "pnpm run build:electron-ts && concurrently --names BACKEND,FRONTEND \"pnpm run build:electron:backend\" \"pnpm run build:electron:frontend\" && pnpm run build:electron:package:dir",
+    "postinstall": "pnpm --dir backend-ts install && pnpm --dir frontend install && node scripts/ensure-pty-spawn-helper.js --warn-only",
+    "manual:pet-real-drag": "node scripts/run-electron.cjs scripts/manual-test-pet-real-drag.js",
+    "manual:pet-unlock-drag": "node scripts/run-electron.cjs scripts/manual-test-pet-unlock-drag.js",
+    "test:pet-lifecycle:electron": "node scripts/run-electron.cjs scripts/test-pet-interacting-lifecycle.js",
+    "test:pet-debug-state:electron": "node scripts/run-electron.cjs scripts/test-pet-debug-state.js",
+    "manual:pet-pointermove-loss": "node scripts/run-electron.cjs scripts/manual-test-pointermove-loss.js"
+  },
+  "keywords": [
+    "ai",
+    "chat",
+    "electron",
+    "vue"
+  ],
+  "author": "",
+  "license": "MIT",
+  "devDependencies": {
+    "@electron/asar": "^3.4.1",
+    "@electron/rebuild": "^4.0.4",
+    "@types/node": "^24.13.3",
+    "concurrently": "^9.2.0",
+    "cross-env": "^7.0.3",
+    "electron": "^41.10.3",
+    "electron-builder": "^24.13.3",
+    "esbuild": "^0.28.2",
+    "glob": "^10.5.0",
+    "ivya": "1.8.2",
+    "rcedit": "^5.0.1",
+    "typescript": "^6.0.0",
+    "wait-on": "^9.0.0"
+  },
+  "build": {
+    "appId": "com.building-blocks.app",
+    "productName": "Building Blocks",
+    "npmRebuild": false,
+    "asar": {
+      "smartUnpack": true
+    },
+    "includeSubNodeModules": true,
+    "asarUnpack": [
+      "backend-ts/node_modules_production/node_modules/better-sqlite3/**",
+      "backend-ts/node_modules_production/node_modules/node-pty/**",
+      "backend-ts/node_modules_production/node_modules/sqlite-vec-*/**",
+      "backend-ts/node_modules_production/node_modules/@parcel/watcher-win32-x64/**",
+      "backend-ts/node_modules_production/node_modules/@parcel/watcher-darwin-*/**",
+      "backend-ts/node_modules_production/node_modules/@img/sharp-*/**",
+      "backend-ts/node_modules_production/node_modules/@napi-rs/canvas-*/**",
+      "backend-ts/node_modules_production/node_modules/@node-rs/jieba-*/**",
+      "backend-ts/node_modules_production/node_modules/koffi/**",
+      "backend-ts/node_modules_production/node_modules/@koromix/koffi-*/**"
+    ],
+    "afterPack": "scripts/after-pack-handler.js",
+    "directories": {
+      "output": "release",
+      "buildResources": "build-resources"
+    },
+    "files": [
+      "electron/dist/**/*",
+      "frontend/dist/**/*",
+      "build-resources/icon.ico",
+      {
+        "from": "backend-ts/node_modules_production/node_modules",
+        "to": "backend-ts/node_modules",
+        "filter": [
+          "**/*",
+          "!**/.cache/**",
+          "!**/__tests__/**",
+          "!**/test/**",
+          "!**/tests/**",
+          "!**/*.ts",
+          "!**/*.map",
+          "!**/*.md",
+          "!**/CHANGELOG*",
+          "!**/LICENSE*",
+          "!**/AUTHORS*",
+          "!**/docs/**",
+          "!**/doc/**",
+          "!**/example/**",
+          "!**/examples/**",
+          "!**/demo/**",
+          "!**/*.d.ts",
+          "!**/.github/**",
+          "!**/history/**",
+          "!**/man/**"
+        ]
+      }
+    ],
+    "extraResources": [
+      {
+        "from": "backend-ts/dist",
+        "to": "backend-ts/dist",
+        "filter": [
+          "**/*",
+          "!**/*.map"
+        ]
+      },
+      {
+        "from": "backend-ts/static",
+        "to": "backend-ts/static",
+        "filter": [
+          "**/*",
+          "!**/file_stores/**/*"
+        ]
+      },
+      {
+        "from": "backend-ts/bundled-skills",
+        "to": "backend-ts/bundled-skills",
+        "filter": [
+          "**/*"
+        ]
+      },
+      {
+        "from": "backend-ts/bundled-agents",
+        "to": "backend-ts/bundled-agents",
+        "filter": [
+          "**/*"
+        ]
+      },
+      {
+        "from": "backend-ts/bundled-providers",
+        "to": "backend-ts/bundled-providers",
+        "filter": [
+          "**/*"
+        ]
+      },
+      {
+        "from": "build-resources",
+        "to": "build-resources",
+        "filter": [
+          "**/*",
+          "!computer-sidecar/**"
+        ]
+      },
+      {
+        "from": "plugins/guada-themes",
+        "to": "plugins/guada-themes",
+        "filter": [
+          "**/*"
+        ]
+      },
+      {
+        "from": "plugins/python-bricks",
+        "to": "plugins/python-bricks",
+        "filter": [
+          "**/*"
+        ]
+      }
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "icon.ico",
+      "artifactName": "Building Blocks-Setup-${version}.${ext}",
+      "sign": null,
+      "signDlls": false,
+      "forceCodeSigning": false,
+      "extraResources": [
+        {
+          "from": "vc-runtime",
+          "to": "vc-runtime",
+          "filter": [
+            "**/*.dll"
+          ]
+        },
+        {
+          "from": "build-resources/computer-sidecar",
+          "to": "computer-sidecar",
+          "filter": [
+            "**/*"
+          ]
+        }
+      ]
+    },
+    "mac": {
+      "target": [
+        {
+          "target": "dmg"
+        }
+      ],
+      "icon": "build-resources/icon.icns",
+      "category": "public.app-category.productivity",
+      "extendInfo": {
+        "NSLocalNetworkUsageDescription": "用于访问局域网内的设备：终端里的 ping / ssh / curl 等命令需要本地网络权限，否则只能访问外网、连不上 NAS 或开发板。",
+        "NSAppleEventsUsageDescription": "用于在 Computer Use 中控制本机应用窗口（聚焦、启动），不会读取应用内容。"
+      },
+      "extraResources": [
+        {
+          "from": "sandbox/sandbox-macos-arm64",
+          "to": "sandbox/sandbox-macos-arm64"
+        },
+        {
+          "from": "sandbox/sandbox-macos-x64",
+          "to": "sandbox/sandbox-macos-x64"
+        },
+        {
+          "from": "build-resources/computer-sidecar",
+          "to": "computer-sidecar",
+          "filter": [
+            "guada-computer-darwin-*"
+          ]
+        }
+      ]
+    },
+    "linux": {
+      "target": [
+        {
+          "target": "AppImage",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "deb",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "build-resources/icon.png",
+      "category": "Utility",
+      "extraResources": [
+        {
+          "from": "sandbox/sandbox",
+          "to": "sandbox/sandbox"
+        }
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Building Blocks",
+      "differentialPackage": true,
+      "deleteAppDataOnUninstall": true
+    },
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "kinethefeng",
+        "repo": "AI"
+      }
+    ]
+  },
+  "dependencies": {
+    "argparse": "^2.0.1",
+    "builder-util-runtime": "9.2.10",
+    "debug": "^4.4.3",
+    "electron-log": "^5.4.3",
+    "electron-updater": "6.3.9",
+    "fs-extra": "^10.1.0",
+    "graceful-fs": "^4.2.11",
+    "js-yaml": "^4.1.1",
+    "jsonfile": "^6.2.1",
+    "lazy-val": "^1.0.5",
+    "lodash.escaperegexp": "^4.1.2",
+    "lodash.isequal": "^4.5.0",
+    "ms": "^2.1.3",
+    "sax": "^1.6.1",
+    "semver": "^7.8.5",
+    "tiny-typed-emitter": "^2.1.0",
+    "universalify": "^2.0.1"
+  }
+}

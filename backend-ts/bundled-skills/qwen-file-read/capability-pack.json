@@ -1,0 +1,13 @@
+{
+  "schemaVersion": 1,
+  "packageId": "qwen-file-read",
+  "version": "1.0.0",
+  "generatedAt": "2026-11-25T00:41:36.480Z",
+  "files": [
+    {
+      "path": "SKILL.md",
+      "bytes": 2118,
+      "sha256": "b48808e416c6c26f8233561510cdf49880ecabaa8da20e0bb8924b77f4873929"
+    }
+  ]
+}

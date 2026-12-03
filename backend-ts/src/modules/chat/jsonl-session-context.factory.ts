@@ -1,0 +1,60 @@
+/**
+ * 会话上下文工厂
+ *
+ * 生产 JsonlSessionContext 实例。消息存储经 MESSAGE_STORE_TOKEN 注入（不感知具体后端）。
+ * 注入补齐能力所需的全部依赖（设置合并/模型解析/插件决议/提示词拼接/token 统计/压缩/摘要 LLM）。
+ */
+import { Inject, Injectable } from '@nestjs/common';
+import { JsonlSessionContext } from './jsonl-session-context';
+import {
+  IMessageStore,
+  MESSAGE_STORE_TOKEN,
+} from '../../common/persistence/message-store.interface';
+import { ProviderFileStore } from '../llm-core/provider-file.store';
+import { PluginManager } from '../plugins/plugin.manager';
+import { PromptAssembler } from '../plugins/prompt-assembler.service';
+import { WorkspaceService } from '../../common/services/workspace.service';
+import { TokenMeterService } from './token-meter.service';
+import { SessionStreamManager } from './session-stream.manager';
+import { KnowledgeBaseService } from '../knowledge-base/knowledge-base.service';
+import { RemoteBindingStateService } from '../remote-workspace/remote-binding-state.service';
+import { SESSION_STORE_TOKEN } from './session-store.facade';
+import type { SessionStoreFacade } from './session-store.facade';
+import { SessionEventsService } from './session-events.service';
+
+@Injectable()
+export class JsonlSessionContextFactory {
+  constructor(
+    @Inject(MESSAGE_STORE_TOKEN) private readonly messageStore: IMessageStore,
+    private readonly modelStore: ProviderFileStore,
+    private readonly pluginManager: PluginManager,
+    private readonly promptAssembler: PromptAssembler,
+    private readonly workspaceService: WorkspaceService,
+    private readonly tokenMeter: TokenMeterService,
+    private readonly streamManager: SessionStreamManager,
+    private readonly knowledgeBaseService: KnowledgeBaseService,
+    private readonly bindingState: RemoteBindingStateService,
+    @Inject(SESSION_STORE_TOKEN) private readonly sessionMetaStore: SessionStoreFacade,
+    /** 前端 SSE 在线探测（命令策略层"有人能应答审批"的判据；见 JsonlSessionContext.hasAnswerSurface） */
+    private readonly sessionEvents: SessionEventsService,
+  ) {}
+
+  async createFromSession(session: any): Promise<JsonlSessionContext> {
+    const context = new JsonlSessionContext(
+      session,
+      this.messageStore,
+      this.modelStore,
+      this.pluginManager,
+      this.promptAssembler,
+      this.workspaceService,
+      this.tokenMeter,
+      this.streamManager,
+      this.knowledgeBaseService,
+      this.bindingState,
+      this.sessionMetaStore,
+      () => this.sessionEvents.hasConnectedClients(),
+    );
+    await context.initialize();
+    return context;
+  }
+}

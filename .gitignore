@@ -1,0 +1,137 @@
+/__pycache__/
+/data/*
+node_modules/
+.venv/
+__pycache__
+backend/data/*
+app/static/avatars/*
+backend/app/static/avatars/*
+backend/logs/*
+backend/app/static/uploads/*
+backend/static/*
+.env
+frontend/stats.html
+frontend/src/types/components.d.ts
+frontend/src/types/auto-imports.d.ts
+frontend/components.d.ts
+frontend/auto-imports.d.ts
+/src/types/auto-imports.d.ts
+backend/experiment/**
+backend/tests/verification/**
+backend/build/**
+backend/dist/**
+backend-ts/data/uploads/**
+backend-ts/data/avatars/**
+backend-ts/static/file_stores/**
+backend-ts/data/**
+backend-ts/node_modules_production/
+backend-ts/skills/**
+
+# 构建期生成的 VC++ 运行时（scripts/rebuild-native-electron.js 从本机 VS/系统目录收集）
+vc-runtime/
+
+# Electron
+release/
+release-test/
+electron/dist/
+build/
+backend-ts/static/knowledge-base/**
+backend-ts/static/previews/**
+backend-ts/.config/**
+onebots-temp/
+plugins/remote-ssh/
+.lingma/
+.vscode/
+log.txt
+*.code-workspace
+.workbuddy/**
+frontend/src/nul
+.atomcode/graph.bin
+.trae/**
+backend-ts/src/nul
+.guada/**
+.codely-cli/**
+.codely/**
+.atomcode/**
+mem-log/**
+CODELY.md
+memory/**
+.workbuddy-ai/**
+.sandbox/**
+.openclaw/**
+outputs/**
+MEMORY.md
+# AI 工具元信息不入库：开源项目各人工具不同，避免污染他人工作区
+.zcode/**
+.zcodeignore
+.agents/**
+AGENTS.md
+SOUL.md
+USER.md
+IDENTITY.md
+HEARTBEAT.md
+TOOLS.md
+
+# macOS Finder（每个目录都可能生成）
+.DS_Store
+
+# guada-agent 是独立的 Go 项目，仅为开发方便放在同一目录（不是子模块，不跟踪其指针）
+/guada-agent/
+
+# guada-computer sidecar 是独立仓库（Windows: Rust，macOS: Swift），
+# 克隆/放置在本项目旁边（../guada-computer），根仓库只消费其预编译二进制；
+# 保留此忽略项以兼容放在仓库内的旧检出方式
+/guada-computer/
+
+# 评测（eval/）：本地配置与运行产物不入库
+eval/.env.local
+eval/**/__pycache__/
+# remote_transfer 的宿主落点（评测中容器文件可能被拉到这里）
+backend-ts/work/
+backend-ts/workspace/**
+tmp/**
+# DSH 参考代码快照（第三方仓库拷贝，仅本地对照用，不入库）
+/refs/
+
+# electron-builder 打包产物：更新元数据（指向 Setup exe，每次打包都会变）
+/latest.yml
+/latest-mac.yml
+
+# 宠物市场索引（生成物，上传官网，不入库）
+pet-market/
+
+# qi-dusk-skin 独立仓库工作区（dev 加载用 junction，见 ../guada_plugins）
+plugins/qi-dusk-skin/
+
+# Python 积木发布副本由构建脚本生成，源目录保持唯一事实源
+plugins/python-bricks/python/
+）guada-python-bricks/
+
+# 前端/企业版构建产物（含插件内的前端构建产物）
+frontend/dist/
+**/frontend/dist/
+frontend/.vite/
+**/.vite/
+enterprise/dist/
+
+# 环境变量与密钥文件（含各子目录）
+.env
+.env.*
+**/.env
+**/.env.*
+**/*.pem
+**/*.key
+**/*.p12
+**/*.pfx
+**/id_rsa
+**/id_ed25519
+**/*_secret*
+**/*secret*.json
+
+# 本地运行/测试产生的数据，不应上传
+eval/
+Plan/
+sandbox/
+test-logs/
+.refs/
+.openclaw/

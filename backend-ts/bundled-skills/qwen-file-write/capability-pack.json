@@ -1,0 +1,13 @@
+{
+  "schemaVersion": 1,
+  "packageId": "qwen-file-write",
+  "version": "1.0.0",
+  "generatedAt": "2026-11-25T00:41:36.482Z",
+  "files": [
+    {
+      "path": "SKILL.md",
+      "bytes": 2162,
+      "sha256": "ca1139b7196a10ca709e7c083c34a4c0320e3674bf9b846ad2fbcdf5d838dc4c"
+    }
+  ]
+}

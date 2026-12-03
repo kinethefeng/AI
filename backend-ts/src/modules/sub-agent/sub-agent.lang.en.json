@@ -1,0 +1,10 @@
+{
+  "subAgent.name": "Sub-Agent",
+  "subAgent.description": "Create and manage sub-agents to execute independent tasks; mention an agent with @",
+  "subAgent.toolkitName": "Sub-Agent",
+  "subagent_spawn.executing": "Creating sub-agent",
+  "subagent_spawn.completed": "Created sub-agent",
+  "subagent_spawn.aggregate.executing": "Creating {n} sub-agents",
+  "subagent_spawn.aggregate.completed": "Created {n} sub-agents",
+  "subAgent.toolkitDescription": "Spawn sub-agents to carry out independent subtasks"
+}

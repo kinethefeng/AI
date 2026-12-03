@@ -1,0 +1,416 @@
+import { describe, it, expect, beforeEach, vi } from "vitest";
+// toolDisplay 依赖链中的 locales / 图标组件在 node 测试环境不可用，mock 掉。
+// t 用 vi.fn 包一层：默认仍是返回 key（既有断言不变），但可断言具名插值确实传了。
+vi.mock("@/locales", () => ({ t: vi.fn((k: string) => k) }));
+vi.mock("@/components/icons/Terminal.vue", () => ({ default: {} }));
+import { t } from "@/locales";
+import {
+  setPluginToolDisplays,
+  getToolConfig,
+  getToolRenderer,
+  getRendererArgs,
+  getArgsText,
+  getArgsDisplay,
+  isStandaloneTool,
+  isStandaloneRendererKind,
+  resolvePlanCardStatus,
+  type ToolCall,
+} from "./toolDisplay";
+
+const tMock = vi.mocked(t);
+
+/**
+ * 工具定制渲染器配置测试
+ *
+ * 覆盖：
+ * - getToolRenderer：内置映射兜底（edit/write/run_command + legacy remote_*）、
+ *   后端声明优先、非法声明回退、未知工具返回 null
+ * - getRendererArgs：语义字段提取、tool_use 懒加载二跳、流式 partial-json、
+ *   无有效字段返回 null
+ * - isStandaloneTool / isStandaloneRendererKind：独立成块判定（分组与行级渲染共用）
+ * - resolvePlanCardStatus：计划卡终态徽标（批准/拒绝/中断/失败/不出徽标）
+ */
+describe("getToolRenderer", () => {
+  beforeEach(() => {
+    setPluginToolDisplays({});
+  });
+
+  it("内置映射：edit → diff（默认字段映射）", () => {
+    const cfg = getToolRenderer({ name: "edit" });
+    expect(cfg?.kind).toBe("diff");
+    expect(cfg?.fields).toEqual({
+      file: "file_path",
+      oldValue: "old_text",
+      newValue: "new_text",
+    });
+  });
+
+  it("内置映射：write → content、run_command → terminal", () => {
+    expect(getToolRenderer({ name: "write" })?.kind).toBe("content");
+    expect(getToolRenderer({ name: "run_command" })?.kind).toBe("terminal");
+  });
+
+  it("内置映射覆盖 legacy remote_* 历史工具", () => {
+    expect(getToolRenderer({ name: "remote_edit" })?.kind).toBe("diff");
+    expect(getToolRenderer({ name: "remote_write" })?.kind).toBe("content");
+    expect(getToolRenderer({ name: "remote_bash" })?.kind).toBe("terminal");
+  });
+
+  it("未知工具返回 null", () => {
+    expect(getToolRenderer({ name: "web_search" })).toBeNull();
+  });
+
+  it("后端声明优先于内置映射", () => {
+    setPluginToolDisplays({
+      edit: {
+        text: { executing: "", completed: "" },
+        renderer: { kind: "terminal", fields: { command: "cmd" } },
+      },
+    });
+    const cfg = getToolRenderer({ name: "edit" });
+    expect(cfg?.kind).toBe("terminal");
+    expect(cfg?.fields.command).toBe("cmd");
+  });
+
+  it("后端声明的 fields 与默认映射合并（未声明的字段用默认值）", () => {
+    setPluginToolDisplays({
+      custom_diff: {
+        text: { executing: "", completed: "" },
+        renderer: { kind: "diff", fields: { oldValue: "before" } },
+      },
+    });
+    const cfg = getToolRenderer({ name: "custom_diff" });
+    expect(cfg?.fields.oldValue).toBe("before");
+    expect(cfg?.fields.newValue).toBe("new_text");
+  });
+
+  it("后端非法 kind 回退内置映射", () => {
+    setPluginToolDisplays({
+      edit: {
+        text: { executing: "", completed: "" },
+        renderer: { kind: "bogus" } as any,
+      },
+    });
+    expect(getToolRenderer({ name: "edit" })?.kind).toBe("diff");
+  });
+
+  it("tool_use 懒加载二跳：按真实工具名解析", () => {
+    const tool: ToolCall = {
+      name: "tool_use",
+      arguments: JSON.stringify({ tool_name: "edit" }),
+    };
+    expect(getToolRenderer(tool)?.kind).toBe("diff");
+  });
+});
+
+describe("getRendererArgs", () => {
+  it("从 arguments JSON 字符串提取语义字段", () => {
+    const tool: ToolCall = {
+      name: "edit",
+      arguments: JSON.stringify({
+        file_path: "/a/b.ts",
+        old_text: "foo",
+        new_text: "bar",
+      }),
+    };
+    const cfg = getToolRenderer(tool)!;
+    expect(getRendererArgs(tool, cfg)).toEqual({
+      file: "/a/b.ts",
+      oldValue: "foo",
+      newValue: "bar",
+    });
+  });
+
+  it("arguments 为对象时直接提取", () => {
+    const tool: ToolCall = {
+      name: "run_command",
+      arguments: { command: "pnpm test" },
+    };
+    const cfg = getToolRenderer(tool)!;
+    expect(getRendererArgs(tool, cfg)).toEqual({ command: "pnpm test" });
+  });
+
+  it("流式 partial-json：解析已到达的部分字段", () => {
+    const tool: ToolCall = {
+      name: "edit",
+      arguments: '{"file_path": "/a.ts", "old_text": "foo", "new_te',
+    };
+    const cfg = getToolRenderer(tool)!;
+    const args = getRendererArgs(tool, cfg);
+    expect(args?.oldValue).toBe("foo");
+  });
+
+  it("diff 缺少 old/new 两侧字段返回 null（回退通用渲染）", () => {
+    const tool: ToolCall = { name: "edit", arguments: { file_path: "/a.ts" } };
+    const cfg = getToolRenderer(tool)!;
+    expect(getRendererArgs(tool, cfg)).toBeNull();
+  });
+
+  it("arguments 不可解析返回 null", () => {
+    const tool: ToolCall = { name: "write", arguments: "{invalid json" };
+    const cfg = getToolRenderer(tool)!;
+    expect(getRendererArgs(tool, cfg)).toBeNull();
+  });
+});
+
+describe("isStandaloneTool / isStandaloneRendererKind", () => {
+  beforeEach(() => {
+    setPluginToolDisplays({});
+  });
+
+  it("内置映射：ExitPlanMode 按 kind 独立成块", () => {
+    expect(isStandaloneTool({ name: "ExitPlanMode" })).toBe(true);
+    expect(isStandaloneRendererKind("plan")).toBe(true);
+  });
+
+  it("普通工具不独立（回归）", () => {
+    expect(isStandaloneTool({ name: "edit" })).toBe(false);
+    expect(isStandaloneTool({ name: "write" })).toBe(false);
+    expect(isStandaloneTool({ name: "run_command" })).toBe(false);
+    expect(isStandaloneTool({ name: "web_search" })).toBe(false);
+  });
+
+  it("子代理派生按工具名独立（无 renderer 也独立）", () => {
+    expect(isStandaloneTool({ name: "subagent_spawn" })).toBe(true);
+  });
+
+  it("工作流运行按工具名独立（进度卡在调用处原地渲染）", () => {
+    expect(isStandaloneTool({ name: "workflow_run" })).toBe(true);
+  });
+
+  it("TODO 按工具名独立（专用待办卡，不并入过程组）", () => {
+    expect(isStandaloneTool({ name: "todo" })).toBe(true);
+  });
+
+  it("子代理管理工具不独立（仍并入过程组）", () => {
+    expect(isStandaloneTool({ name: "subagent_manager" })).toBe(false);
+  });
+
+  it("legacy tool_use 二跳后子代理派生同样独立", () => {
+    const tool: ToolCall = {
+      name: "tool_use",
+      arguments: JSON.stringify({ tool_name: "subagent_spawn" }),
+    };
+    expect(isStandaloneTool(tool)).toBe(true);
+  });
+
+  it("tool_use 懒加载二跳后同样按真实工具名判定", () => {
+    const tool: ToolCall = {
+      name: "tool_use",
+      arguments: JSON.stringify({ tool_name: "ExitPlanMode" }),
+    };
+    expect(isStandaloneTool(tool)).toBe(true);
+  });
+
+  it("按 kind 判定而非工具名：后端声明 kind: plan 的任意工具都独立", () => {
+    setPluginToolDisplays({
+      custom_plan: {
+        text: { executing: "", completed: "" },
+        renderer: { kind: "plan", fields: {} },
+      },
+    });
+    expect(isStandaloneTool({ name: "custom_plan" })).toBe(true);
+  });
+
+  it("非 plan 的 kind 不独立", () => {
+    expect(isStandaloneRendererKind("diff")).toBe(false);
+    expect(isStandaloneRendererKind("content")).toBe(false);
+    expect(isStandaloneRendererKind("terminal")).toBe(false);
+  });
+});
+
+describe("getArgsText（行内参数摘要）", () => {
+  beforeEach(() => {
+    setPluginToolDisplays({});
+  });
+
+  it("argsKey 指向数组：渲染「项数 + NLS 单位」（已询问用户 3 个问题）", () => {
+    setPluginToolDisplays({
+      ask_user: {
+        text: { executing: "正在询问用户", completed: "已询问用户" },
+        argsKey: "questions",
+        argsCountUnit: "个问题",
+      },
+    });
+    const tool = {
+      name: "ask_user",
+      arguments: { questions: [{ question: "A" }, { question: "B" }, { question: "C" }] },
+    } as ToolCall;
+    expect(getArgsText(tool)).toBe("3 个问题");
+  });
+
+  it("argsKey 指向数组但无单位：只给项数", () => {
+    setPluginToolDisplays({
+      ask_user: { text: { executing: "", completed: "" }, argsKey: "questions" },
+    });
+    const tool = { name: "ask_user", arguments: { questions: ["A", "B"] } } as ToolCall;
+    expect(getArgsText(tool)).toBe("2");
+  });
+
+  it("argsKey 指向对象：不显示摘要（绝不 String(value) 打出 [object Object]）", () => {
+    setPluginToolDisplays({
+      weird_tool: { text: { executing: "", completed: "" }, argsKey: "payload" },
+    });
+    const tool = {
+      name: "weird_tool",
+      arguments: { payload: { a: 1, b: 2 } },
+    } as ToolCall;
+    expect(getArgsText(tool)).toBeUndefined();
+  });
+
+  it("argsKey 指向标量：字符串截断展示 / 数字转字符串", () => {
+    setPluginToolDisplays({
+      read: { text: { executing: "", completed: "" }, argsKey: "file_path" },
+      task_output: { text: { executing: "", completed: "" }, argsKey: "timeout" },
+    });
+    expect(
+      getArgsText({ name: "read", arguments: { file_path: "src/a.ts" } } as ToolCall),
+    ).toBe("src/a.ts");
+    expect(
+      getArgsText({ name: "task_output", arguments: { timeout: 30000 } } as ToolCall),
+    ).toBe("30000");
+  });
+});
+
+describe("getArgsDisplay（结构化参数摘要：文件路径拆分）", () => {
+  beforeEach(() => {
+    setPluginToolDisplays({});
+  });
+
+  it("argsKey = file_path：拆成文件名 + 目录（Windows 反斜杠）", () => {
+    setPluginToolDisplays({
+      read: { text: { executing: "", completed: "" }, argsKey: "file_path" },
+    });
+    const d = getArgsDisplay({
+      name: "read",
+      arguments: { file_path: "D:\\proj\\frontend\\src\\main.ts" },
+    } as ToolCall);
+    expect(d?.file).toBeDefined();
+    expect(d?.file!.fileName).toBe("main.ts");
+    expect(d?.file!.dirPath).toBe("D:/proj/frontend/src/");
+    expect(d?.file!.fullPath).toBe("D:\\proj\\frontend\\src\\main.ts");
+    expect(d?.text).toBeUndefined();
+  });
+
+  it("argsKey = file_path 但值为空：不走 file 分支", () => {
+    setPluginToolDisplays({
+      read: { text: { executing: "", completed: "" }, argsKey: "file_path" },
+    });
+    expect(getArgsDisplay({ name: "read", arguments: { file_path: "" } } as ToolCall)).toBeUndefined();
+  });
+
+  it("argsKey = pattern（glob/grep）：保持纯文本，不做路径拆分", () => {
+    setPluginToolDisplays({
+      glob: { text: { executing: "", completed: "" }, argsKey: "pattern" },
+    });
+    const d = getArgsDisplay({
+      name: "glob",
+      arguments: { pattern: "src/**/*.test.ts" },
+    } as ToolCall);
+    expect(d?.text).toBe("src/**/*.test.ts");
+    expect(d?.file).toBeUndefined();
+  });
+
+  it("未知工具兜底：第一个非空字符串参数仍为 text", () => {
+    const d = getArgsDisplay({
+      name: "mcp__whois",
+      arguments: { query: "example.com" },
+    } as ToolCall);
+    expect(d?.text).toBe("example.com");
+    expect(d?.file).toBeUndefined();
+  });
+
+  it("getArgsText 兼容包装：file 场景返回完整原始路径", () => {
+    setPluginToolDisplays({
+      read: { text: { executing: "", completed: "" }, argsKey: "file_path" },
+    });
+    const tool = { name: "read", arguments: { file_path: "src/a/b.ts" } } as ToolCall;
+    expect(getArgsText(tool)).toBe("src/a/b.ts");
+  });
+});
+
+describe("resolvePlanCardStatus", () => {
+  it("执行中（无 outcome）不出徽标", () => {
+    expect(resolvePlanCardStatus(undefined, undefined)).toBeUndefined();
+  });
+
+  it("结果 meta 是权威口径：批准 / 拒绝", () => {
+    expect(resolvePlanCardStatus("success", true)).toBe("approved");
+    expect(resolvePlanCardStatus("error", false)).toBe("rejected");
+  });
+
+  it("无 meta 时按 outcome：rejected 判拒绝、error 判失败", () => {
+    expect(resolvePlanCardStatus("rejected", undefined)).toBe("rejected");
+    expect(resolvePlanCardStatus("error", undefined)).toBe("error");
+  });
+
+  it("中断优先于其它状态", () => {
+    expect(resolvePlanCardStatus("aborted", undefined)).toBe("aborted");
+    expect(resolvePlanCardStatus("aborted", true)).toBe("aborted");
+  });
+
+  it("成功但没有批准标记不出徽标（如历史数据缺 meta）", () => {
+    expect(resolvePlanCardStatus("success", undefined)).toBeUndefined();
+  });
+});
+
+describe("无 display 文案的工具（MCP 等）降级为显示工具名", () => {
+  beforeEach(() => {
+    setPluginToolDisplays({});
+    tMock.mockClear();
+  });
+
+  it("未注册工具：文案带工具原始名（保留 mcp__ 前缀）", () => {
+    const tool: ToolCall = { name: "mcp__binary_overview", arguments: "{}" };
+    const config = getToolConfig(tool);
+    expect(config.text.completed).toBe("common.tool.calledNamed");
+    expect(config.text.executing).toBe("common.tool.callingNamed");
+    expect(tMock).toHaveBeenCalledWith("common.tool.calledNamed", {
+      name: "mcp__binary_overview",
+    });
+    expect(tMock).toHaveBeenCalledWith("common.tool.callingNamed", {
+      name: "mcp__binary_overview",
+    });
+    // 聚合与图标保持通用兜底（不因工具有没有名字而变）
+    expect(config.aggregate!.completed).toBe("common.tool.executedSteps");
+    expect(config.icon).toBe("wrench");
+  });
+
+  it("已注册且带文案的工具不受影响", () => {
+    setPluginToolDisplays({
+      read: { text: { executing: "正在读取文件", completed: "已读取文件" }, icon: "read" },
+    });
+    const tool: ToolCall = { name: "read" };
+    expect(getToolConfig(tool).text.completed).toBe("已读取文件");
+    expect(getToolConfig(tool).icon).toBe("read");
+  });
+
+  it("已注册但没配 text 的工具：同样降级到带名字的文案", () => {
+    setPluginToolDisplays({
+      mcp__ping: { text: undefined, icon: "wrench" } as any,
+    });
+    expect(getToolConfig({ name: "mcp__ping" }).text.completed).toBe(
+      "common.tool.calledNamed",
+    );
+    expect(tMock).toHaveBeenCalledWith("common.tool.calledNamed", { name: "mcp__ping" });
+  });
+
+  it("legacy tool_use 二跳后显示真实工具名", () => {
+    const tool: ToolCall = {
+      name: "tool_use",
+      arguments: JSON.stringify({ tool_name: "mcp__binary_overview", arguments: {} }),
+    };
+    expect(getToolConfig(tool).text.completed).toBe("common.tool.calledNamed");
+    expect(tMock).toHaveBeenCalledWith("common.tool.calledNamed", {
+      name: "mcp__binary_overview",
+    });
+  });
+
+  it("空配置条目被过滤：参数摘要兜底不再被抑制（回归）", () => {
+    // 后端对没声明 display 的工具会下发 {}；过滤前 isKnownTool 为 true 会把摘要吞掉
+    setPluginToolDisplays({ mcp__binary_overview: {} } as any);
+    expect(
+      getArgsText({ name: "mcp__binary_overview", arguments: '{"query":"hello"}' }),
+    ).toBe("hello");
+  });
+});

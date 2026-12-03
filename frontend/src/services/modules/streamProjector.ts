@@ -1,0 +1,1620 @@
+/**
+ * StreamProjector:模块级流式事件投影器(接收链路独立的核心)
+ *
+ * 接收链路:全局 SSE → streamEventHub.route → streamReceiver.subscribeAll(常驻)
+ *   → projectChunk(本模块):按 sessionId 路由
+ *       - 有缓存会话 → 定位写 store(事件到达即改缓存)
+ *       - 无缓存会话 → 暂存 finish 后事件(打开会话时应用)
+ *
+ * 独立于发送链路(handleSendMessage → apiService.chat),常驻接收(应用启动即建立)。
+ *
+ * 折叠模型:turn → messages(MessageBundle) → blocks 三层(对齐后端 Turn → Message → ContentBlock)。
+ * 事件按消息束折叠:assistant 块事件按 (messageId, index) 寻址为 bundle.blocks 内独立块;
+ * user_message 折叠为一个 user 消息束;compaction 占位为 role='event' 消息束。
+ * 渲染直接消费 turn.messages(消息级字段单点挂载),按需引用收集块。
+ *
+ * 两种事件输入形态（折叠器同时支持）：
+ * - WireStreamEvent：live SSE 块级增量协议（block_start/text_delta/block_end...）
+ * - DomainEvent：事件页返回的 JSONL 领域事件（assistant/message 一条 = 全部块，终态）
+ */
+
+import { reactive } from "vue";
+import { messageToTurnContent, extFromMediaType } from "@/services/modules/message.api";
+import { updateTokenStatsFromSSE } from "@/composables/useSessionTokenStats";
+import { perfStart, perfStartScoped } from "@/utils/perf";
+import type { WireStreamEvent } from "@/types/stream";
+import type { DomainEvent } from "@/types/stream/domain-event.types";
+import type { ContentBlock } from "@/types/stream/content-block.types";
+import type {
+  CompactionErrorKind,
+  CompactionErrorTier,
+  CompactionErrorTrigger,
+  WireMessage,
+} from "@/types/stream/event-chunk.types";
+import type { PendingAsk, SessionState } from "@/types/session";
+import type { Turn, TurnContent, MessageBundle, ToolCallEntry, ToolCallResponseEntry } from "@/types/message";
+
+/**
+ * 投影器所需的最小会话 store 接口。
+ *
+ * 刻意不用 ReturnType<typeof useSessionStore>：轻量回放视图的本地适配器与单测 mock
+ * 都是鸭子类型实现，最小接口让它们可 satisfies 而无需实现整个 store。
+ * sessionIsStreaming 可选——本地回放适配器无此方法，缺省视为非流式。
+ */
+/** 投影器读取的会话状态切片（完整 SessionState 的最小子集，本地回放适配器只需提供这些字段） */
+export interface ProjectorSessionState {
+  loaded?: boolean;
+  turns?: Turn[];
+  eventLog?: Array<WireStreamEvent | DomainEvent>;
+  pendingAsks?: SessionState["pendingAsks"];
+}
+
+export interface ProjectorSessionStore {
+  getTurns(sessionId: string): Turn[] | undefined;
+  setTurns(sessionId: string, turns: Turn[]): void;
+  deleteTurnById(sessionId: string, turnId: string): void;
+  getSessionState(sessionId: string): ProjectorSessionState;
+  setSessionIsCompressing(sessionId: string, compressing: boolean): void;
+  sessionIsCompressing(sessionId: string): boolean;
+  /** 入队 / 覆盖同 requestId（幂等） */
+  upsertSessionPendingAsk(sessionId: string, ask: PendingAsk): void;
+  /** 出队：只摘对应那一个（ask_resolved 按 requestId） */
+  removeSessionPendingAsk(sessionId: string, requestId: string): void;
+  /** 清空该会话的待答队列（回合结束 / 流终止） */
+  clearSessionPendingAsks(sessionId: string): void;
+  /** 纯读待答队列（tool_calls_response 按 toolCallId 收卡用）；可选：测试替身可省略 */
+  peekSessionPendingAskQueue?(sessionId: string): PendingAsk[];
+  /** 模型发起的计划模式变更（同时更新投影与会话设置）；可选：无此概念的实现可省略 */
+  applyRemotePlanEnabled?(sessionId: string, enabled: boolean): void;
+  /** 计划列表缓存刷新（plan_mode_changed / turn_end 触发）；可选：无此概念的实现可省略 */
+  refreshPlans?(sessionId: string): void;
+  sessionIsStreaming?(sessionId: string): boolean;
+}
+
+/**
+ * 投影器处理的事件类型 = live 块级事件 ∪ 领域事件（事件页）。
+ */
+export type ProjectorChunk = WireStreamEvent | DomainEvent;
+
+/**
+ * 折叠模式。live 与 replay 共用同一个折叠器（保证两条路径收敛到同一棵树），但**副作用不同**：
+ * - `live`：实时流/暂存消费。带实时副作用——刷新计划列表缓存、维护会话级交互卡。
+ * - `replay`：历史重放（foldEvents）。纯重建：不产生任何 IO，也不碰会话级交互卡。
+ *
+ * 为什么必须分开：历史重放是"把已落盘的事件重新折一遍"，它既不可能产生新计划，
+ * 也无从判断某个 ask 当前是否仍在等待——重放时执行这些副作用只会造成
+ * ① 每个历史 turn/finish 打一次 GET /plans（首屏 30 回合即数十次，load-more 重折还会累加），
+ * ② 把实时补发回来的待批卡片清掉（与"刷新后待批状态不丢"的 SSE 补发设计直接矛盾）。
+ */
+export type FoldMode = "live" | "replay";
+
+/** 领域事件判别（type 含 '/'，如 turn/start；live 事件为 turn_start 等无斜杠） */
+function isDomainEvent(chunk: ProjectorChunk): chunk is DomainEvent {
+  return typeof chunk.type === "string" && chunk.type.includes("/");
+}
+
+/**
+ * 有序 id 格式（m_/c_ + 26 字符 ULID；c_ < m_ → 检查点恒排序在所有消息之前）。
+ * 字符串比较 = 时间序比较（ULID 首 10 字符为毫秒时间戳）。
+ */
+const ORDERED_ID_RE = /^[mc]_[0-9A-Z]{26}$/;
+
+/**
+ * 判定 messageId 是否 ≤ 分界点 id（有序 ULID 比较）。
+ * 遮蔽区 = 头部连续前缀，分界点即末位；messageId <= 分界点 → 已压缩。
+ * 仅对有序格式 id 生效；旧格式/占位 id（非 m_/c_<26字符>）一律视为未压缩（防御）。
+ */
+function isAtOrBeforeBoundary(messageId: string, boundaryId: string): boolean {
+  if (!ORDERED_ID_RE.test(messageId) || !ORDERED_ID_RE.test(boundaryId)) {
+    return false;
+  }
+  return messageId <= boundaryId;
+}
+
+/** 模块级暂存:无缓存会话的 finish 后事件(跨 handler/常驻接收共享) */
+const stashBySession = new Map<string, ProjectorChunk[]>();
+
+/**
+ * 折叠期当前回合游标（sessionId → 当前回合 id）。
+ * turn_start 设置、turn_end/turn_delete 清除；compaction_summary 据此判定 in-turn（回合内占位）
+ * vs out-of-turn（独立 event 回合）——与后端 replayer 的 currentTurnId 语义一致。
+ */
+const currentTurnBySession = new Map<string, string | undefined>();
+
+function setCurrentTurn(sessionId: string, turnId: string | undefined): void {
+  currentTurnBySession.set(sessionId, turnId);
+}
+
+function getCurrentTurn(sessionId: string): string | undefined {
+  return currentTurnBySession.get(sessionId);
+}
+
+/**
+ * 按 toolCallId 定位包含该调用的 tool-call 块（跨回合扫描）。
+ * 关联键是 provider 发出的 callId（一次调用唯一），不依赖 messageId——工具结果是独立消息。
+ * 展示折叠：结果按 callId 挂回调用块，而非按消息 id。
+ */
+function findBlockByToolCallId(turns: Turn[], toolCallId: string): TurnContent | undefined {
+  for (const t of turns) {
+    if (!Array.isArray(t.messages)) continue;
+    for (const m of t.messages) {
+      if (!Array.isArray(m.blocks)) continue;
+      for (const b of m.blocks) {
+        const entries = (b.metadata?.toolCalls || []) as ToolCallEntry[];
+        if (entries.some((tc) => tc.id === toolCallId)) {
+          return b;
+        }
+      }
+    }
+  }
+  return undefined;
+}
+
+/**
+ * 暂存事件:finish/turn_end 表示该轮已落盘(后端快照包含),清空旧暂存;
+ * 其余事件追加(打开会话时应用)。
+ */
+export function stashEvent(sessionId: string, chunk: ProjectorChunk): void {
+  if (chunk.type === "finish" || chunk.type === "turn_end") {
+    stashBySession.delete(sessionId);
+    return;
+  }
+  const list = stashBySession.get(sessionId) ?? [];
+  list.push(chunk);
+  stashBySession.set(sessionId, list);
+}
+
+/** 打开无缓存会话时取出暂存(应用后清空) */
+export function takeStash(sessionId: string): ProjectorChunk[] {
+  const list = stashBySession.get(sessionId) ?? [];
+  stashBySession.delete(sessionId);
+  return list;
+}
+
+/**
+ * 回合内定位/创建消息束（MessageBundle）：按 messageId 寻址（协议块级事件带 messageId；
+ * 无宿主消息的孤儿块场景也会创建 bundle 承接）。消息级字段（role/metadata）在此单点挂载，
+ * 块在 bundle.blocks 内按 index 寻址（对齐后端三层模型：Turn → Message → ContentBlock）。
+ */
+function ensureBundle(
+  turn: Turn,
+  messageId: string,
+  role: TurnContent["role"],
+): MessageBundle {
+  if (!Array.isArray(turn.messages)) turn.messages = [];
+  let bundle = turn.messages.find((m) => m.messageId === messageId);
+  if (!bundle) {
+    bundle = reactive<MessageBundle>({
+      messageId,
+      role,
+      metadata: {},
+      blocks: [],
+    });
+    turn.messages.push(bundle);
+  }
+  if (!Array.isArray(bundle.blocks)) bundle.blocks = [];
+  return bundle;
+}
+
+/**
+ * bundle 内定位/创建块：按 blockIndex 寻址（无 index → 该消息最后一块）。
+ * block.id 为块级 contentId（block_end 回填）；messageId/role 为创建时一次性写入的
+ * 不可变戳记（引用收集/展示过滤用，不参与流式更新；消息级可变元数据一律读 bundle）。
+ */
+function ensureBlockInBundle(
+  bundle: MessageBundle,
+  index?: number,
+): TurnContent {
+  const seq = bundle.blocks;
+  if (index !== undefined) {
+    const found = seq.find((b) => b.blockIndex === index);
+    if (found) return found;
+  } else if (seq.length > 0) {
+    return seq[seq.length - 1];
+  }
+  const block = reactive<TurnContent>({
+    id:
+      index !== undefined
+        ? `__blk_${bundle.messageId}_${index}`
+        : `__blk_${bundle.messageId}_${Date.now()}`,
+    role: bundle.role,
+    messageId: bundle.messageId,
+    ...(index !== undefined ? { blockIndex: index } : {}),
+    content: null,
+    reasoningContent: null,
+    additionalKwargs: [],
+    metadata: {},
+    createdAt: new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
+    thinkingStartedAt: null,
+    thinkingDurationMs: null,
+    state: { isStreaming: true, isThinking: false },
+  });
+  bundle.blocks.push(block);
+  return block;
+}
+
+/**
+ * 完整 ContentBlock → TurnContent（live block_end 与领域事件 assistant/message 共用同一转换）。
+ * 块 id 由流式占位（__blk_<messageId>_<index>）或 messageToTurnContent（messageId-index）承担，
+ * 不再依赖块级 contentId。
+ */
+function applyCompleteBlock(content: TurnContent, block: ContentBlock): void {
+  if (block.type === "text" && typeof block.text === "string") {
+    content.content = block.text;
+    // 块级注入标记透传（'system' = 系统注入，渲染层跳过不重建）
+    if (block.origin) content.origin = block.origin;
+  } else if (block.type === "kb-ref") {
+    // KB 引用块：结构化明细挂载（chips 渲染数据源；正文不渲染序列化文本）
+    content.kbRefs = block.kbRefs;
+  } else if (block.type === "reasoning" && typeof block.summary === "string") {
+    content.reasoningContent = block.summary;
+    content.state.isThinking = false;
+    // 思考时长由块级 timing 派生（后端权威打点）；多段思考累加
+    if (block.timing?.startedAt != null) {
+      const segmentMs =
+        block.timing.finishedAt != null
+          ? block.timing.finishedAt - block.timing.startedAt
+          : 0;
+      content.thinkingDurationMs =
+        (content.thinkingDurationMs ?? 0) + Math.max(0, segmentMs);
+    }
+  } else if (block.type === "tool-call") {
+    // 完整 tool-call 块 → toolCalls 条目
+    if (!content.metadata) content.metadata = {};
+    if (!Array.isArray(content.metadata.toolCalls)) content.metadata.toolCalls = [];
+    const list = content.metadata.toolCalls;
+    let entry = block.toolCallId
+      ? (list as ToolCallEntry[]).find((tc) => tc.id === block.toolCallId)
+      : undefined;
+    if (!entry && list.length > 0 && !block.toolCallId) entry = list[list.length - 1];
+    if (!entry) {
+      entry = { id: block.toolCallId || "", index: list.length, type: "function", name: "", arguments: "", metadata: {} };
+      list.push(entry);
+    }
+    if (block.name) entry.name = block.name;
+    if (typeof block.arguments === "string" && block.arguments) entry.arguments = block.arguments;
+  } else if (block.type === "image" || block.type === "file") {
+    // 图片/文件块 → files（对齐 blockToContent）
+    const att = block.attachment;
+    content.files = [
+      {
+        id: att?.attachmentId || att?.url || att?.name || "",
+        name: att?.name || "附件",
+        url: att?.url,
+        type: att?.mediaType,
+        ext: att?.fileExtension || extFromMediaType(att?.mediaType),
+        size: att?.bytes,
+        previewUrl: att?.previewUrl,
+        // refType 必须带下去：编辑重发要按它决定 url 是存储引用、工作目录相对引用还是本机路径
+        refType: att?.refType,
+      },
+    ];
+  } else if (block.type === "tool-result") {
+    content.metadata = {
+      ...(content.metadata || {}),
+      toolCallId: block.toolCallId,
+      name: block.name,
+    };
+  }
+}
+
+/**
+ * 复位消息束内所有仍处于思考中的块。
+ *
+ * OpenAI 兼容系 adapter（DeepSeek/Gemini 等）的 block_end[reasoning] 曾延迟到
+ * 流收尾才补发；text/tool 通道首见即代表思考已让位，此处跨块复位保证 UI 在
+ * 正文输出开始时立即切换为"已深度思考"。不写近似时长——权威值由 block_end
+ * 的 timing 派生，避免与其累加逻辑冲突。
+ */
+function resetThinkingInBundle(bundle: MessageBundle): void {
+  for (const b of bundle.blocks) {
+    if (b.state?.isThinking) b.state.isThinking = false;
+  }
+}
+
+/**
+ * 从"后端三层 Message 形态"组装 MessageBundle（user 消息入口：live user_message 与
+ * domain user/message 共用）。消息级字段（role/kind/source/metadata）单点挂载于 bundle，
+ * 块由 messageToTurnContent 产出（role/messageId 不可变戳记随块写入）。
+ */
+function messageToBundle(msg: WireMessage): MessageBundle {
+  const blocks = messageToTurnContent(msg);
+  return {
+    messageId: msg.id,
+    role: msg.role || "user",
+    ...(msg.kind ? { kind: msg.kind } : {}),
+    ...(msg.source ? { source: msg.source } : {}),
+    metadata: msg.metadata ?? {},
+    blocks,
+  };
+}
+
+/**
+ * 领域事件折叠（事件页：JSONL 领域事件原样到达，前端自行折叠——零后端转码）。
+ * - turn/start|resume、turn/finish、turn/delete、compaction/summary → 复用对应 live 语义
+ * - user/message → 构造 user 消息束（text + 附件块，消息级字段挂 bundle）
+ * - assistant/message → 一条 = 一个 assistant 消息束（content 数组逐块转为 bundle.blocks，终态）
+ * - tool/result → 挂 toolCallsResponse 到对应 tool-call 块
+ * - command/*、message/prune、message/meta、approval/*、compaction/start|end、session/*、envelope → 暂不处理（忽略）
+ */
+function applyDomainEvent(
+  sessionStore: ProjectorSessionStore,
+  sessionId: string,
+  ev: DomainEvent,
+  mode: FoldMode,
+): void {
+  switch (ev.type) {
+    case "turn/start": {
+      // 开括号：建回合（幂等）+ 游标；modelName 优先取事件自带字段（turn/start 已随库
+      // 自包含），旧事件缺失时由 turn/finish 随后补写
+      applyChunkToStore(sessionStore, sessionId, {
+        type: "turn_start",
+        turnId: ev.data.turnId,
+        modelName: ev.data.modelName,
+        routeSummary: ev.data.routeSummary,
+      }, mode);
+      return;
+    }
+    case "turn/resume":
+      // 续接在途回合：语义同 turn/start（该事件不带 modelName）
+      applyChunkToStore(sessionStore, sessionId, {
+        type: "turn_start",
+        turnId: ev.data.turnId,
+      }, mode);
+      return;
+    case "turn/finish": {
+      // 回合收尾：finishReason/modelName/error/整轮耗时 直接来自事件数据（后端零预扫）。
+      // Token 收敛：turn/finish 不再携带 usage——读侧从 assistant 消息 metadata.usage 聚合
+      // （TurnItem 已是此实现）；旧日志事件仍可能带 usage 字段，此处刻意不透传，
+      // 避免为废弃字段保留双读路径。
+      const data = ev.data;
+      applyChunkToStore(sessionStore, sessionId, {
+        type: "turn_end",
+        turnId: data.turnId,
+        modelName: data.modelName,
+        finishReason: data.finishReason,
+        error: data.errorDetail,
+        totalDurationMs: data.totalDurationMs,
+        routeSummary: data.routeSummary,
+      }, mode);
+      return;
+    }
+    case "turn/delete":
+      applyChunkToStore(sessionStore, sessionId, {
+        type: "turn_delete",
+        turnId: ev.data.turnId,
+      }, mode);
+      return;
+    case "compaction/summary": {
+      const data = ev.data;
+      applyChunkToStore(sessionStore, sessionId, {
+        type: "compaction_summary",
+        shadowedEndId: data.shadowedEndId,
+        shadowedCount: data.shadowedCount,
+        shadowedMessageIds: data.shadowedMessageIds,
+        summary: data.summary ?? "",
+        messageId: data.summaryMessageId,
+        degraded: data.degraded,
+      }, mode);
+      return;
+    }
+    case "compaction/error": {
+      upsertCompactionErrorCard(sessionStore, sessionId, {
+        seq: ev.seq,
+        ...ev.data,
+      });
+      return;
+    }
+    case "tool_image/prune": {
+      upsertToolImagePruneCard(sessionStore, sessionId, {
+        seq: ev.seq,
+        ...ev.data,
+      });
+      return;
+    }
+    case "user/message": {
+      // 构造 user 消息束（复用 messageToBundle：text 块 + 附件块；消息级字段挂 bundle）
+      const data = ev.data;
+      const turns = sessionStore.getTurns(sessionId) || [];
+      let turn = turns.find((t) => t.id === getCurrentTurn(sessionId));
+      if (!turn) {
+        turn = { id: data.messageId, kind: "turn", metadata: {}, visible: true, messages: [] };
+        turns.push(turn);
+      }
+      if (!Array.isArray(turn.messages)) turn.messages = [];
+      if (turn.messages.some((m) => m.messageId === data.messageId)) return; // 幂等
+      const bundle = messageToBundle({
+        id: data.messageId,
+        role: "user",
+        // 来源透传：后端 user_message 事件携带完整 userMessage（含 source），
+        // source.kind 是"是否人类输入"的单一真相（事件顶层无 metadata 字段）
+        source: data.userMessage?.source ?? data.source,
+        kind: data.kind ?? "user",
+        metadata: data.userMessage?.metadata ?? data.metadata ?? {},
+        content: [
+          // P6：事件格式统一为 blocks（后端已废弃 content/files 平铺；旧事件经 rebuild 重建）
+          ...(data.blocks ?? []),
+        ],
+      });
+      turn.messages.push(bundle);
+      return;
+    }
+    case "assistant/message": {
+      // 一条 = 一个 assistant 消息束（终态，流式态复位；usage/finishReason 归 bundle.metadata）
+      const data = ev.data;
+      const turns = sessionStore.getTurns(sessionId) || [];
+      const turn = turns.find((t) => t.id === getCurrentTurn(sessionId));
+      if (!turn) return;
+      if (!Array.isArray(turn.messages)) turn.messages = [];
+      const msgId = data.messageId;
+      if (turn.messages.some((m) => m.messageId === msgId)) return; // 幂等
+      const bundle = ensureBundle(turn, msgId, "assistant");
+      // 消息级元数据（usage/finishReason 等）归 bundle；块不再挂消息级字段
+      bundle.metadata = { ...(data.metadata ?? {}) };
+      (data.content ?? []).forEach((block: ContentBlock, index: number) => {
+        const content = ensureBlockInBundle(bundle, index);
+        applyCompleteBlock(content, block);
+        content.state.isStreaming = false;
+        content.state.isThinking = false;
+      });
+      return;
+    }
+    case "tool/result": {
+      // 工具结果 → 挂 toolCallsResponse 到对应 tool-call 块。
+      // 关联键是 toolCallId（provider 发出、唯一标识一次调用；结果按 callId 聚类）。
+      // 工具结果是独立消息（独立 messageId），messageId 语义是"消息唯一 id"，不做关联键——
+      // 回放/重建数据的 tool/result.messageId ≠ 含调用的 assistant 消息 id，按 messageId 必然丢结果。
+      const data = ev.data;
+      const turns = sessionStore.getTurns(sessionId) || [];
+      const target = findBlockByToolCallId(turns, data.toolCallId);
+      if (!target) return;
+      // 同一 assistant 消息可含多个调用，结果逐个到达 → 累加（勿覆盖；按 toolCallId 去重）
+      const targetMeta = target.metadata ?? {};
+      const existing = (Array.isArray(targetMeta.toolCallsResponse)
+        ? targetMeta.toolCallsResponse
+        : []) as ToolCallResponseEntry[];
+      if (!existing.some((r) => r.toolCallId === data.toolCallId)) {
+        target.metadata = {
+          ...(target.metadata || {}),
+          toolCallsResponse: [
+            ...existing,
+            {
+              name: data.name ?? "",
+              content: data.content ?? "",
+              toolCallId: data.toolCallId,
+              outcome: data.isError ? "error" : "success",
+              // 工具产出图片引用（与 name/toolCallId 同条事件）：工具结果区渲染
+              ...(data.images?.length ? { images: data.images } : {}),
+              // UI 渲染元数据（终端卡片等），随事件透传
+              ...(data.meta ? { meta: data.meta } : {}),
+            },
+          ],
+        };
+      }
+      const tc = ((targetMeta.toolCalls || []) as ToolCallEntry[]).find(
+        (c) => c.id === data.toolCallId,
+      );
+      if (tc) tc.outcome = data.isError ? "error" : "success";
+      return;
+    }
+    case "workflow/event":
+      // Workflow 编排进度不落 JSONL（方案 B）——回放流中忽略历史事件；
+      // 现行渲染位置：workflow_run 工具行原地（数据源 stores/workflowRuns.ts）
+      return;
+    case "context/stats":
+      // 小轮次占用锚点：只供冷启动扫描（useSessionTokenStats），不影响回合树
+      return;
+    default:
+      // command/*、message/prune、message/meta、approval/*、compaction/start|end、session/*、envelope → 暂不处理
+      return;
+  }
+}
+
+/**
+ * 压缩占位判定（三者共用 eventType='compaction'）：
+ * - 'compressing'：压缩中占位（compaction_summary / compression_end 收口）
+ * - 'result'：压缩结果卡（纯裁剪/空跑路径：compression_end 就地替换"压缩中"占位）
+ * - 'all'：全部压缩事件占位 + 旧摘要卡（新摘要原位替换前清场）
+ *
+ * metadata 取 wire 的动态 JSON 包（形状见 types/message.ts 的 metadata 字段声明），
+ * 但本函数只做等值/真值判断、不消费内部结构，故收窄为 unknown 值类型：
+ * 保留"任意来源可传入"的兼容性，同时不引入显式 any。
+ */
+function matchesCompactionPlaceholder(
+  metadata: Record<string, unknown> | undefined,
+  mode: "compressing" | "result" | "all",
+): boolean {
+  if (metadata?.eventType !== "compaction") return false;
+  if (mode === "all") return true;
+  if (mode === "compressing") return !!metadata.compressing;
+  return !!metadata.compressResult;
+}
+
+/**
+ * 移除压缩占位（"压缩中"占位、"压缩结果"卡与"已压缩"摘要卡共用 eventType='compaction'）。
+ * mode 'compressing' 仅移除"压缩中"占位；'result' 仅移除结果卡；'all' 全部移除（旧摘要卡一并清场）。
+ * 独立 kind:'event' 回合外壳整体移除（避免空壳残留）；回合内束逐条摘除，真实消息块保留仅标记。
+ */
+function removeCompactionPlaceholders(
+  sessionStore: ProjectorSessionStore,
+  sessionId: string,
+  mode: "compressing" | "result" | "all",
+): void {
+  const turns = sessionStore.getTurns(sessionId) || [];
+  for (let ti = turns.length - 1; ti >= 0; ti--) {
+    const t = turns[ti];
+    if (t.kind === "event" && t.metadata?.eventType === "compaction") {
+      if (
+        matchesCompactionPlaceholder(t.metadata, mode) ||
+        matchesCompactionPlaceholder(t.messages?.[0]?.metadata, mode)
+      ) {
+        turns.splice(ti, 1);
+      }
+      continue;
+    }
+    if (!Array.isArray(t.messages)) continue;
+    for (let i = t.messages.length - 1; i >= 0; i--) {
+      const m = t.messages[i];
+      if (m.role !== "event") continue;
+      if (!matchesCompactionPlaceholder(m.metadata, mode)) continue;
+      t.messages.splice(i, 1);
+    }
+  }
+}
+
+/**
+ * 插入"压缩中"占位卡（幂等：已存在则跳过，防重复事件/重连重放重复插入）。
+ * 落位规则与结果卡一致：有宿主回合（in-turn，自动压缩）→ 嵌入宿主回合；
+ * 否则（手动压缩维护流）→ 列表末尾独立事件回合。
+ */
+function upsertCompressingPlaceholder(sessionStore: ProjectorSessionStore, sessionId: string): void {
+  const turns = sessionStore.getTurns(sessionId) || [];
+  const isCompressingBundle = (m: MessageBundle) =>
+    m.role === "event" && m.metadata?.eventType === "compaction" && m.metadata?.compressing;
+  for (const t of turns) {
+    if (t.kind === "event" && t.metadata?.eventType === "compaction" && t.metadata?.compressing) return;
+    if (Array.isArray(t.messages) && t.messages.some(isCompressingBundle)) return;
+  }
+  const now = new Date().toISOString();
+  const messageId = `__compressing_${Date.now()}`;
+  const metadata = { eventType: "compaction", compressing: true };
+  const eventBundle: MessageBundle = {
+    messageId,
+    role: "event",
+    metadata,
+    blocks: [
+      {
+        id: messageId,
+        role: "event",
+        messageId,
+        content: "",
+        reasoningContent: null,
+        additionalKwargs: [],
+        metadata,
+        createdAt: now,
+        updatedAt: now,
+        thinkingStartedAt: null,
+        thinkingDurationMs: null,
+        state: { isStreaming: false, isThinking: false },
+      },
+    ],
+  };
+  const currentTurnId = getCurrentTurn(sessionId);
+  const hostTurn = currentTurnId ? turns.find((t) => t.id === currentTurnId) : undefined;
+  if (hostTurn) {
+    if (!Array.isArray(hostTurn.messages)) hostTurn.messages = [];
+    hostTurn.messages.push(eventBundle);
+  } else {
+    turns.push({
+      id: eventBundle.messageId,
+      kind: "event",
+      metadata,
+      visible: true,
+      messages: [eventBundle],
+    });
+  }
+}
+
+/**
+ * 就地替换为"压缩结果"卡（纯裁剪/空跑路径）。
+ *
+ * 这类运行没有 compaction_summary（无遮蔽/摘要），若只摘掉"压缩中"占位则整次压缩一闪而过、
+ * 用户看不出做了什么。此处保留一张常驻结果卡（只保留最近一次；下次压缩开始/结束再替换），
+ * 展示裁剪条数与未压缩原因；摘要路径不用它（compaction_summary 原位放摘要卡）。
+ */
+function upsertCompressResultPlaceholder(
+  sessionStore: ProjectorSessionStore,
+  sessionId: string,
+  chunk: Extract<ProjectorChunk, { type: "compression_end" }>,
+): void {
+  const turns = sessionStore.getTurns(sessionId) || [];
+  const currentTurnId = getCurrentTurn(sessionId);
+  const hostTurn = currentTurnId ? turns.find((t) => t.id === currentTurnId) : undefined;
+  // 清掉旧的"压缩中"占位与上一次的结果卡（结果卡只保留最近一次）
+  removeCompactionPlaceholders(sessionStore, sessionId, "compressing");
+  removeCompactionPlaceholders(sessionStore, sessionId, "result");
+
+  const now = new Date().toISOString();
+  const messageId = `__compress_result_${Date.now()}`;
+  const metadata = {
+    eventType: "compaction",
+    compressResult: {
+      reason: chunk.reason ?? "auto",
+      tier: chunk.tier ?? "llm",
+      pruneEvents: chunk.pruneEvents ?? 0,
+      thinkingStrippedCount: chunk.thinkingStrippedCount ?? 0,
+      compacted: chunk.compacted === true,
+      skipReason: chunk.skipReason,
+      degraded: chunk.degraded,
+    },
+  };
+  const eventBundle: MessageBundle = {
+    messageId,
+    role: "event",
+    metadata,
+    blocks: [
+      {
+        id: messageId,
+        role: "event",
+        messageId,
+        content: "",
+        reasoningContent: null,
+        additionalKwargs: [],
+        metadata,
+        createdAt: now,
+        updatedAt: now,
+        thinkingStartedAt: null,
+        thinkingDurationMs: null,
+        state: { isStreaming: false, isThinking: false },
+      },
+    ],
+  };
+  if (hostTurn) {
+    if (!Array.isArray(hostTurn.messages)) hostTurn.messages = [];
+    hostTurn.messages.push(eventBundle);
+  } else {
+    turns.push({
+      id: eventBundle.messageId,
+      kind: "event",
+      metadata,
+      visible: true,
+      messages: [eventBundle],
+    });
+  }
+}
+
+
+/**
+ * 压缩失败 → 时间线事件卡。
+ *
+ * persisted domain event（compaction/error）与 live wire event（compression_error）
+ * 共用本 helper；messageId 用落库 seq 去重。对话流内只保留最近一张失败卡
+ * （每次失败仍各自落库，审计不丢），避免连续限流时刷屏。
+ */
+function upsertCompactionErrorCard(
+  sessionStore: ProjectorSessionStore,
+  sessionId: string,
+  payload: {
+    seq: number;
+    errorKind: CompactionErrorKind;
+    error: string;
+    trigger: CompactionErrorTrigger;
+    tier: CompactionErrorTier;
+    status?: number;
+    retryAfterMs?: number;
+  },
+): void {
+  const turns = sessionStore.getTurns(sessionId) || [];
+  const messageId = `__compaction_error_${payload.seq}`;
+  // 同 seq 已存在（SSE 补发 / replay 与 live 重合）→ 直接返回
+  for (const turn of turns) {
+    if (Array.isArray(turn.messages) && turn.messages.some((m) => m.messageId === messageId)) {
+      return;
+    }
+  }
+  // 只保留最近一张：独立 event 回合整体移除，回合内束逐条摘除
+  for (let ti = turns.length - 1; ti >= 0; ti--) {
+    const turn = turns[ti];
+    if (turn.kind === "event" && turn.metadata?.eventType === "compaction-error") {
+      turns.splice(ti, 1);
+      continue;
+    }
+    if (!Array.isArray(turn.messages)) continue;
+    for (let i = turn.messages.length - 1; i >= 0; i--) {
+      if (turn.messages[i].metadata?.eventType === "compaction-error") {
+        turn.messages.splice(i, 1);
+      }
+    }
+  }
+
+  const now = new Date().toISOString();
+  const metadata = {
+    eventType: "compaction-error",
+    compactionError: {
+      seq: payload.seq,
+      errorKind: payload.errorKind,
+      error: payload.error,
+      trigger: payload.trigger,
+      tier: payload.tier,
+      ...(payload.status !== undefined ? { status: payload.status } : {}),
+      ...(payload.retryAfterMs !== undefined ? { retryAfterMs: payload.retryAfterMs } : {}),
+    },
+  };
+  const eventBundle: MessageBundle = {
+    messageId,
+    role: "event",
+    metadata,
+    blocks: [
+      {
+        id: messageId,
+        role: "event",
+        messageId,
+        content: payload.error,
+        reasoningContent: null,
+        additionalKwargs: [],
+        metadata,
+        createdAt: now,
+        updatedAt: now,
+        thinkingStartedAt: null,
+        thinkingDurationMs: null,
+        state: { isStreaming: false, isThinking: false },
+      },
+    ],
+  };
+  const currentTurnId = getCurrentTurn(sessionId);
+  const hostTurn = currentTurnId
+    ? turns.find((t) => t.id === currentTurnId)
+    : undefined;
+  if (hostTurn) {
+    if (!Array.isArray(hostTurn.messages)) hostTurn.messages = [];
+    hostTurn.messages.push(eventBundle);
+  } else {
+    turns.push({
+      id: eventBundle.messageId,
+      kind: "event",
+      metadata,
+      visible: true,
+      messages: [eventBundle],
+    });
+  }
+}
+
+/**
+ * 工具截图裁剪完成 → 时间线事件卡。
+ *
+ * persisted domain event（tool_image/prune）与 live wire event（tool_image_prune）
+ * 共用本 helper；messageId 用落库 seq，保证刷新重放与实时帧只留一张卡。
+ */
+function upsertToolImagePruneCard(
+  sessionStore: ProjectorSessionStore,
+  sessionId: string,
+  payload: {
+    seq: number;
+    keepTurns: number;
+    keepFromSeq: number;
+    boundaryMessageId?: string;
+    imageCount: number;
+    prunedBytes: number;
+    prunedTokens: number;
+  },
+): void {
+  const turns = sessionStore.getTurns(sessionId) || [];
+  const messageId = `__tool_image_prune_${payload.seq}`;
+  for (const turn of turns) {
+    if (Array.isArray(turn.messages) && turn.messages.some((m) => m.messageId === messageId)) {
+      return;
+    }
+  }
+
+  const now = new Date().toISOString();
+  const metadata = {
+    eventType: "tool-image-prune",
+    toolImagePrune: {
+      keepTurns: payload.keepTurns,
+      keepFromSeq: payload.keepFromSeq,
+      boundaryMessageId: payload.boundaryMessageId,
+      imageCount: payload.imageCount,
+      prunedBytes: payload.prunedBytes,
+      prunedTokens: payload.prunedTokens,
+      pruneSeq: payload.seq,
+    },
+  };
+  const eventBundle: MessageBundle = {
+    messageId,
+    role: "event",
+    metadata,
+    blocks: [
+      {
+        id: messageId,
+        role: "event",
+        messageId,
+        content: "",
+        reasoningContent: null,
+        additionalKwargs: [],
+        metadata,
+        createdAt: now,
+        updatedAt: now,
+        thinkingStartedAt: null,
+        thinkingDurationMs: null,
+        state: { isStreaming: false, isThinking: false },
+      },
+    ],
+  };
+  const currentTurnId = getCurrentTurn(sessionId);
+  const hostTurn = currentTurnId
+    ? turns.find((t) => t.id === currentTurnId)
+    : undefined;
+  if (hostTurn) {
+    if (!Array.isArray(hostTurn.messages)) hostTurn.messages = [];
+    hostTurn.messages.push(eventBundle);
+  } else {
+    turns.push({
+      id: eventBundle.messageId,
+      kind: "event",
+      metadata,
+      visible: true,
+      messages: [eventBundle],
+    });
+  }
+}
+
+/**
+ * 上下文窗口变化提示（模型切换 / 会话 token 上限调整）。
+ *
+ * 纯 UI 事件、不落库：对话流内只保留最近一条，刷新后消失；
+ * 压缩降级结果由摘要卡（compaction_summary.degraded）持久呈现。
+ * 落位规则与压缩占位一致：有宿主回合 → 回合内 event 束；否则列表末尾独立事件回合。
+ */
+function upsertContextNotice(
+  sessionStore: ProjectorSessionStore,
+  sessionId: string,
+  chunk: Extract<ProjectorChunk, { type: "context_window_changed" }>,
+): void {
+  const turns = sessionStore.getTurns(sessionId) || [];
+  // 清旧提示（独立 event 回合整体移除；回合内 event 束逐条摘除）
+  for (let ti = turns.length - 1; ti >= 0; ti--) {
+    const turn = turns[ti];
+    if (turn.kind === "event" && turn.metadata?.eventType === "context-notice") {
+      turns.splice(ti, 1);
+      continue;
+    }
+    if (!Array.isArray(turn.messages)) continue;
+    for (let i = turn.messages.length - 1; i >= 0; i--) {
+      const m = turn.messages[i];
+      if (m.role === "event" && m.metadata?.eventType === "context-notice") {
+        turn.messages.splice(i, 1);
+      }
+    }
+  }
+
+  const now = new Date().toISOString();
+  const messageId = `__context_notice_${Date.now()}`;
+  const metadata = {
+    eventType: "context-notice",
+    contextNotice: {
+      reason: chunk.reason,
+      previousModelName: chunk.previousModelName,
+      modelName: chunk.modelName,
+      previousEffectiveContextWindow: chunk.previousEffectiveContextWindow,
+      effectiveContextWindow: chunk.effectiveContextWindow,
+      usedTokens: chunk.usedTokens,
+      triggerRatio: chunk.triggerRatio,
+      willAutoCompact: chunk.willAutoCompact,
+      overWindow: chunk.overWindow,
+    },
+  };
+  const eventBundle: MessageBundle = {
+    messageId,
+    role: "event",
+    metadata,
+    blocks: [
+      {
+        id: messageId,
+        role: "event",
+        messageId,
+        content: "",
+        reasoningContent: null,
+        additionalKwargs: [],
+        metadata,
+        createdAt: now,
+        updatedAt: now,
+        thinkingStartedAt: null,
+        thinkingDurationMs: null,
+        state: { isStreaming: false, isThinking: false },
+      },
+    ],
+  };
+  const currentTurnId = getCurrentTurn(sessionId);
+  const hostTurn = currentTurnId
+    ? turns.find((t) => t.id === currentTurnId)
+    : undefined;
+  if (hostTurn) {
+    if (!Array.isArray(hostTurn.messages)) hostTurn.messages = [];
+    hostTurn.messages.push(eventBundle);
+  } else {
+    turns.push({
+      id: eventBundle.messageId,
+      kind: "event",
+      metadata,
+      visible: true,
+      messages: [eventBundle],
+    });
+  }
+}
+
+/**
+ * ask_requested 帧 → 会话级交互卡状态（projectChunk 门控前直写与 live 分支共用，防字段漂移）。
+ */
+function toPendingAsk(
+  chunk: Extract<ProjectorChunk, { type: "ask_requested" }>,
+): PendingAsk {
+  return {
+    requestId: chunk.requestId,
+    kind: chunk.kind,
+    cardKind: chunk.cardKind,
+    title: chunk.title,
+    toolCallId: chunk.toolCallId,
+    toolName: chunk.toolName,
+    questions: chunk.questions || [],
+  };
+}
+
+/** 按事件类型定位更新 store(无闭包,直接改响应式 store)。
+ *  `mode` 必填：两个入口（applyLiveChunk / foldEvents）都必须显式声明自己是实时还是重放，
+ *  漏改会在编译期暴露，不会静默保留重放期的实时副作用。 */
+export function applyChunkToStore(
+  sessionStore: ProjectorSessionStore,
+  sessionId: string,
+  chunk: ProjectorChunk,
+  mode: FoldMode,
+): void {
+  // 领域事件（事件页：assistant/message 一条 = 全部块等）→ 独立折叠分支
+  if (isDomainEvent(chunk)) {
+    applyDomainEvent(sessionStore, sessionId, chunk, mode);
+    return;
+  }
+  // 引擎级附属（上下文压缩）
+  // 工具截图裁剪完成：维护操作事件卡（live 与 replay 共用 helper，按 seq 去重）
+  if (chunk.type === "tool_image_prune") {
+    upsertToolImagePruneCard(sessionStore, sessionId, chunk);
+    return;
+  }
+  // 上下文窗口变化提示（模型切换/会话上限调整）：对话流内只保留最近一条
+  if (chunk.type === "context_window_changed") {
+    upsertContextNotice(sessionStore, sessionId, chunk);
+    return;
+  }
+  if (chunk.type === "compression_start") {
+    // 压缩开始（auto 回合内 / manual 维护流）：置位 + "压缩中"占位卡（幂等）；
+    // 上一次的"压缩结果"卡先清掉（只保留最近一次结果）
+    sessionStore.setSessionIsCompressing(sessionId, true);
+    removeCompactionPlaceholders(sessionStore, sessionId, "result");
+    upsertCompressingPlaceholder(sessionStore, sessionId);
+    return;
+  }
+  if (chunk.type === "compression_error") {
+    sessionStore.setSessionIsCompressing(sessionId, false);
+    removeCompactionPlaceholders(sessionStore, sessionId, "compressing");
+    // 真实失败带已落库 seq → 生成持久卡片；取消/旧后端无 seq，只保留瞬态 toast。
+    if (typeof chunk.seq === "number") {
+      upsertCompactionErrorCard(sessionStore, sessionId, {
+        seq: chunk.seq,
+        errorKind: chunk.errorKind ?? "unknown",
+        error: chunk.error || chunk.message || "",
+        trigger: chunk.trigger ?? "auto",
+        tier: chunk.tier ?? "llm",
+        ...(chunk.status !== undefined ? { status: chunk.status } : {}),
+        ...(chunk.retryAfterMs !== undefined
+          ? { retryAfterMs: chunk.retryAfterMs }
+          : {}),
+      });
+    }
+    return;
+  }
+  if (chunk.type === "compression_end") {
+    // 压缩运行结束（compacted 与纯裁剪都发）：复位 + 压缩后占用 → 环形指示器即时更新。
+    // 摘要路径：摘"压缩中"占位，随后 compaction_summary 原位放摘要卡；
+    // 纯裁剪/空跑路径：就地换成"压缩结果"卡（裁剪条数 + 未压缩原因），避免整次压缩一闪而过。
+    sessionStore.setSessionIsCompressing(sessionId, false);
+    if (chunk.contextStats) {
+      updateTokenStatsFromSSE(sessionId, chunk.contextStats);
+    }
+    if (chunk.compacted === true) {
+      removeCompactionPlaceholders(sessionStore, sessionId, "compressing");
+    } else if (
+      chunk.pruneEvents !== undefined ||
+      chunk.skipReason !== undefined
+    ) {
+      upsertCompressResultPlaceholder(sessionStore, sessionId, chunk);
+    } else {
+      // 旧后端（无结果字段）：维持原行为，只摘占位
+      removeCompactionPlaceholders(sessionStore, sessionId, "compressing");
+    }
+    return;
+  }
+  if (chunk.type === "compaction_summary") {
+    // 压缩完成（live 或事件页）：标记"已压缩"消息 + 生成压缩占位（原位渲染，不移除消息块）。
+    // in-turn（折叠期有宿主回合）→ 当前回合内一条 event 块；out-of-turn → 独立 kind:'event' 回合。
+    sessionStore.setSessionIsCompressing(sessionId, false);
+    // 压缩事件自身携带压缩后占用 → 环形指示器即时更新（无需 REST）
+    if (chunk.contextStats) {
+      updateTokenStatsFromSSE(sessionId, chunk.contextStats);
+    }
+    const turns = sessionStore.getTurns(sessionId) || [];
+
+    // 1. 移除旧压缩占位（"压缩中"占位与旧结果卡一并清掉，随新摘要原位替换；真实消息块保留仅标记）
+    removeCompactionPlaceholders(sessionStore, sessionId, "all");
+
+    // 2. 标记被遮蔽消息为已压缩（不物理移除）：新格式按分界点 id（messageId <= shadowedEndId，
+    //    有序 ULID 比较，c_ 检查点前缀恒 ≤ m_ 消息）；旧格式按 shadowedMessageIds 清单（防御回退）。
+    const boundaryId = chunk.shadowedEndId;
+    const legacyIds =
+      chunk.shadowedMessageIds && chunk.shadowedMessageIds.length > 0
+        ? new Set(chunk.shadowedMessageIds)
+        : null;
+    for (const t of turns) {
+      if (!Array.isArray(t.messages)) continue;
+      for (const m of t.messages) {
+        const mid = m.messageId;
+        const shadowed = legacyIds
+          ? legacyIds.has(mid)
+          : boundaryId
+            ? isAtOrBeforeBoundary(mid, boundaryId)
+            : false;
+        if (shadowed) m.metadata = { ...(m.metadata || {}), compacted: true };
+      }
+    }
+
+    // 3. 生成占位事件消息束（role='event'；EventCard 从 bundle.metadata 读取）
+    const now = new Date().toISOString();
+    const compactInfo = {
+      shadowedEndId: chunk.shadowedEndId,
+      shadowedCount: chunk.shadowedCount,
+      shadowedMessageIds: chunk.shadowedMessageIds,
+      summary: chunk.summary ?? "",
+      degraded: chunk.degraded,
+    };
+    const eventBundle: MessageBundle = {
+      messageId: chunk.messageId || `__compact_${Date.now()}`,
+      role: "event",
+      metadata: {
+        eventType: "compaction",
+        compactInfo,
+      },
+      blocks: [
+        {
+          id: chunk.messageId || `__compact_${Date.now()}`,
+          role: "event",
+          messageId: chunk.messageId || `__compact_${Date.now()}`,
+          content: chunk.summary ?? "",
+          reasoningContent: null,
+          additionalKwargs: [],
+          metadata: {
+            eventType: "compaction",
+            compactInfo,
+          },
+          createdAt: now,
+          updatedAt: now,
+          thinkingStartedAt: null,
+          thinkingDurationMs: null,
+          state: { isStreaming: false, isThinking: false },
+        },
+      ],
+    };
+    const hostTurn = getCurrentTurn(sessionId)
+      ? turns.find((t) => t.id === getCurrentTurn(sessionId))
+      : undefined;
+    if (hostTurn) {
+      if (!Array.isArray(hostTurn.messages)) hostTurn.messages = [];
+      hostTurn.messages.push(eventBundle);
+    } else {
+      turns.push({
+        id: eventBundle.messageId,
+        kind: "event",
+        metadata: {
+          eventType: "compaction",
+          compactInfo,
+        },
+        visible: true,
+        messages: [eventBundle],
+      });
+    }
+    return;
+  }
+  // 其余任何事件到达 → 压缩已结束（压缩为同步阻塞，其后首个流事件即完成信号）
+  if (sessionStore.sessionIsCompressing(sessionId)) {
+    sessionStore.setSessionIsCompressing(sessionId, false);
+  }
+
+  // workflow_event 流块由 stores/workflowRuns.ts 常驻消费（方案 B/C）——投影器不再处理
+
+  // 小轮次占用快照：每次 LLM 请求落库 assistant 消息后推送，环形指示器无需等到 turn_end
+  if (chunk.type === "context_stats") {
+    if (chunk.contextStats) {
+      updateTokenStatsFromSSE(sessionId, chunk.contextStats);
+    }
+    return;
+  }
+
+  // 双模型路由：实时阶段写入回合元数据；最终摘要与 turn_end 同字段收敛。
+  if (chunk.type === "model_route") {
+    const turns = sessionStore.getTurns(sessionId) || [];
+    const turn = turns.find((t) => t.id === chunk.turnId);
+    if (turn) {
+      turn.metadata = {
+        ...(turn.metadata || {}),
+        modelRoute: {
+          active: chunk.active,
+          stage: chunk.stage,
+          cycle: chunk.cycle,
+          step: chunk.step,
+          modelName: chunk.modelName,
+          provider: chunk.provider,
+          intent: chunk.intent,
+          durationMs: chunk.durationMs,
+          ...(chunk.requestObservation
+            ? { requestObservation: chunk.requestObservation }
+            : {}),
+          reason: chunk.reason,
+          fallbackReason: chunk.fallbackReason,
+        },
+        ...(chunk.summary ? { routeSummary: chunk.summary } : {}),
+      };
+    }
+    return;
+  }
+
+  // 回合级
+  if (chunk.type === "turn_start") {
+    const turns = sessionStore.getTurns(sessionId) || [];
+    let turn = turns.find((t) => t.id === chunk.turnId);
+    if (!turn) {
+      turn = {
+        id: chunk.turnId,
+        kind: "turn",
+        metadata: {},
+        visible: true,
+        messages: [],
+      };
+      turns.push(turn);
+    }
+    // 回合级工作态：turn_start 开括号 → 进入"工作中"（纯前端瞬态，不落库）
+    if (!turn.state) turn.state = {};
+    turn.state.isWorking = true;
+    // 工作时长秒表锚点（前端瞬态，与 isWorking 同层）：流式期间由该锚点跳动显示已耗时；
+    // 回合结束以服务端 totalDurationMs 为准覆盖（本地时钟仅用于期间的实时展示）。
+    if (turn.state.startedAt == null) turn.state.startedAt = Date.now();
+    // 回合级 modelName（与历史 turn/finish 合并的 modelName 同字段，assistantMetadata 统一读 turn.metadata）
+    if (chunk.modelName) {
+      if (!turn.metadata) turn.metadata = {};
+      turn.metadata.modelName = chunk.modelName;
+    }
+    if (chunk.routeSummary) {
+      if (!turn.metadata) turn.metadata = {};
+      turn.metadata.routeSummary = chunk.routeSummary;
+    }
+    setCurrentTurn(sessionId, chunk.turnId);
+    return;
+  }
+  if (chunk.type === "turn_delete") {
+    if (chunk.turnId) sessionStore.deleteTurnById(sessionId, chunk.turnId);
+    if (getCurrentTurn(sessionId) === chunk.turnId) setCurrentTurn(sessionId, undefined);
+    return;
+  }
+  if (chunk.type === "turn_end") {
+    // 回合收尾：按 turnId 复位工作态 + 写回合级收尾元数据；同时清除会话级交互卡
+    // 清卡与刷计划缓存都是实时语义：重放历史时既不该清掉当前待批的卡，
+    // 也不该为每个历史回合打一次计划列表接口（见 FoldMode 注释）
+    if (mode === "live") {
+      sessionStore.clearSessionPendingAsks(sessionId);
+      // 计划列表缓存兜底刷新：批准/拒绝/修订各路径的新计划都在回合收尾后进入缓存
+      sessionStore.refreshPlans?.(sessionId);
+    }
+    const turns = sessionStore.getTurns(sessionId) || [];
+    const turn = turns.find((t) => t.id === chunk.turnId);
+    if (turn) {
+      // 瞬态统一复位（isWorking/retry + 块级 isStreaming/isThinking）：
+      // 错误路径可能没有 finish chunk，块级状态不能只指望 finish 复位
+      resetTurnTransientState(turn);
+      // 业务错误归拢回合级：finishReason/errorDetail/usage/耗时 只写 turn.metadata + 最后一条 assistant 块 usage
+      turn.metadata = {
+        ...(turn.metadata || {}),
+        // 领域事件 turn/finish 自带 modelName（live turn_end 无此字段 → undefined 不写）
+        ...(chunk.modelName ? { modelName: chunk.modelName } : {}),
+        ...(chunk.finishReason ? { finishReason: chunk.finishReason } : {}),
+        ...(chunk.error ? { errorDetail: chunk.error } : {}),
+        ...(chunk.usage ? { usage: chunk.usage } : {}),
+        // 整轮耗时：SSE 与历史事件页同源（服务端落库真值），刷新后仍可展示
+        ...(chunk.totalDurationMs != null
+          ? { totalDurationMs: chunk.totalDurationMs }
+          : {}),
+        ...(chunk.routeSummary ? { routeSummary: chunk.routeSummary } : {}),
+      };
+      if (!Array.isArray(turn.messages)) turn.messages = [];
+      const lastAssistantBundle = [...turn.messages]
+        .reverse()
+        .find((m) => m.role === "assistant");
+      if (lastAssistantBundle && chunk.usage) {
+        lastAssistantBundle.metadata = {
+          ...(lastAssistantBundle.metadata || {}),
+          usage: chunk.usage,
+        };
+      }
+    }
+    setCurrentTurn(sessionId, undefined);
+    // 上下文统计 → 环形指示器（合并自 useStreamResponse.handleTurnEnd；按会话切片防互染）
+    if (chunk.contextStats) {
+      updateTokenStatsFromSSE(sessionId, chunk.contextStats);
+    }
+    return;
+  }
+  if (chunk.type === "retry") {
+    // LLM 流重试瞬态（回合级）：挂 turn.state.retry（与 isWorking 同层，不落库、不进块 metadata）。
+    // 重试成功后消息级 chunk 到达 / turn_end 时清除。
+    const turns = sessionStore.getTurns(sessionId) || [];
+    const turn = turns.find((t) => t.id === chunk.turnId);
+    if (turn) {
+      if (!turn.state) turn.state = {};
+      turn.state.isWorking = true;
+      turn.state.retry = {
+        retryReason: chunk.retryReason,
+        retryAttempt: chunk.retryAttempt,
+        retryMaxAttempts: chunk.retryMaxAttempts,
+        retryDelayMs: chunk.retryDelayMs,
+        message: chunk.message,
+      };
+    }
+    return;
+  }
+  if (chunk.type === "user_message") {
+    const userMsg = chunk.userMessage;
+    if (userMsg) {
+      const turns = sessionStore.getTurns(sessionId) || [];
+      let turn = turns.find((t) => t.id === chunk.turnId);
+      if (!turn) {
+        turn = {
+          id: chunk.turnId || userMsg.id,
+          kind: "turn",
+          metadata: {},
+          visible: true,
+          messages: [],
+        };
+        turns.push(turn);
+      }
+      if (!Array.isArray(turn.messages)) turn.messages = [];
+      // 幂等：同 messageId 已折叠则跳过（防御重复广播/重放）
+      if (!turn.messages.some((m) => m.messageId === userMsg.id)) {
+        turn.messages.push(messageToBundle(userMsg));
+      }
+    }
+    return;
+  }
+  if (chunk.type === "ask_requested") {
+    // 统一交互请求（审批/询问共用）：执行内原地阻塞（无 turn_end、流保持 running）。
+    // 会话级交互卡**队列**（sessionId 唯一锚点，不挂回合），输入区上方展示队首。
+    // 只在实时路径写：卡片的权威来源是 live 流（含 SSE 建连时对活跃流 eventBuffer 的补发，
+    // ask_requested 正在其中）；历史重放无从判断该 ask 是否仍在等待，写它只会覆盖实时真相。
+    // 并发工具调用会连发多个（各自 requestId）→ 入队而不是覆盖。
+    if (mode === "live") {
+      sessionStore.upsertSessionPendingAsk(sessionId, toPendingAsk(chunk));
+    }
+    return;
+  }
+  if (chunk.type === "ask_resolved") {
+    // 交互终结（answered/cancelled）：**只摘这一个**（多窗口同步收卡由此保证）。
+    // 不能清空整个队列：同会话可能还有别的工具在等审批。
+    if (mode === "live") {
+      sessionStore.removeSessionPendingAsk(sessionId, chunk.requestId);
+    }
+    return;
+  }
+  if (chunk.type === "plan_mode_changed") {
+    // 计划模式变更（协作状态）。用户从界面开关时前端已乐观写入，此处幂等覆盖；
+    // 模型经 ExitPlanMode 审批通过后关闭时，本帧是前端的唯一知情渠道——必须同时更新
+    // 会话设置（事实源），否则刷新后指示器按旧设置回退。
+    // 这条是纯状态写（无 IO），重放时同样要执行：刷新后指示器正是靠它从转录恢复。
+    sessionStore.applyRemotePlanEnabled?.(sessionId, chunk.planEnabled);
+    if (mode === "live") {
+      // 开关变化的同一时刻也是新计划可能刚刚提交/被修订的信号，顺手刷新列表缓存
+      // （重放不刷：历史事件不可能产生新计划，面板打开时会自行拉取）
+      sessionStore.refreshPlans?.(sessionId);
+    }
+    return;
+  }
+  if (chunk.type === "subagent_link") {
+    // 子代理创建 → 把"工具调用 ↔ 子会话"关联键写到对应工具调用条目上（渲染层据此提供
+    // "打开子代理面板"入口）。它比工具结果早到：前台 spawn 阻塞期间结果尚未落库，
+    // 只有这条流事件能建立关联；刷新时它随 SSE 建连重放 + 暂存消费回到这里。
+    const turns = sessionStore.getTurns(sessionId) || [];
+    const target = findBlockByToolCallId(turns, chunk.toolCallId);
+    const tc = ((target?.metadata?.toolCalls || []) as ToolCallEntry[]).find(
+      (c) => c.id === chunk.toolCallId,
+    );
+    if (tc) {
+      tc.subAgentLink = {
+        subSessionId: chunk.subSessionId,
+        ...(chunk.name ? { name: chunk.name } : {}),
+      };
+    }
+    return;
+  }
+  if (chunk.type === "subagent_status") {
+    // 子代理结算 → 按 toolCallId 即时转完成/失败态。同批工具的结果要等整批
+    // tool_calls_response 才到，这条事件让先完成的子代理行不必陪跑到最后。
+    const turns = sessionStore.getTurns(sessionId) || [];
+    const target = findBlockByToolCallId(turns, chunk.toolCallId);
+    const tc = ((target?.metadata?.toolCalls || []) as ToolCallEntry[]).find(
+      (c) => c.id === chunk.toolCallId,
+    );
+    if (tc) {
+      tc.subAgentStatus = chunk.status;
+      if (chunk.stopReason) tc.subAgentStopReason = chunk.stopReason;
+      else delete tc.subAgentStopReason;
+      if (chunk.error) tc.subAgentError = chunk.error;
+      else delete tc.subAgentError;
+    }
+    return;
+  }
+  if (chunk.type === "tool_calls_response") {
+    // 工具执行结果下发 → 对应交互已消费，关闭**它的**卡（与 ask_resolved 幂等双保险）。
+    // 注意按 toolCallId 逐个摘：同会话可能还有别的工具在等审批，不能整队清空。
+    const turns = sessionStore.getTurns(sessionId) || [];
+    const responseIds = new Set(
+      (chunk.toolCallsResponse || []).map((r) => r.toolCallId),
+    );
+    if (mode === "live" && responseIds.size > 0) {
+      for (const ask of sessionStore.peekSessionPendingAskQueue?.(sessionId) ?? []) {
+        if (ask.toolCallId && responseIds.has(ask.toolCallId)) {
+          sessionStore.removeSessionPendingAsk(sessionId, ask.requestId);
+        }
+      }
+    }
+    // 逐条按 toolCallId 分发到各自的块：并行调用各占一个块（后端按 wire index 分通道），
+    // 一条事件里的多个条目属于不同块。若只取首个 id 定位块、把整批结果挂上去，其余工具
+    // 永远拿不到 outcome（行内恒显"执行中"）与结果正文，只能刷新才恢复（刷新走 tool/result
+    // 逐条回放）。规则与 tool/result 分支一致：按 toolCallId 去重累加，不整批覆盖。
+    for (const r of chunk.toolCallsResponse || []) {
+      const target = findBlockByToolCallId(turns, r.toolCallId);
+      if (!target) continue;
+      const meta = target.metadata ?? {};
+      const existing = (Array.isArray(meta.toolCallsResponse)
+        ? meta.toolCallsResponse
+        : []) as ToolCallResponseEntry[];
+      if (!existing.some((e) => e.toolCallId === r.toolCallId)) {
+        meta.toolCallsResponse = [...existing, r];
+      }
+      target.metadata = meta;
+      const tc = ((meta.toolCalls || []) as ToolCallEntry[]).find(
+        (c) => c.id === r.toolCallId,
+      );
+      // 条目缺 outcome 时不清空已有终态
+      if (tc && r.outcome) tc.outcome = r.outcome;
+    }
+    return;
+  }
+
+  // 消息级块事件（MessageChunkEvent：messageId 必带、turnId 可选）
+  // 按 turnId 定位回合处理块（turnId 可选，缺失时仅跳过块处理）
+  const turnId = "turnId" in chunk ? chunk.turnId : undefined;
+  const messageId = "messageId" in chunk ? chunk.messageId : undefined;
+  if (!turnId || !messageId) return;
+  const turns = sessionStore.getTurns(sessionId) || [];
+  const turn = turns.find((t) => t.id === turnId);
+  if (!turn) return;
+  const bundle = ensureBundle(turn, messageId, "assistant");
+  // 清除回合级重试瞬态（重试成功输出）
+  if (turn.state) {
+    delete turn.state.retry;
+  }
+  const index = "index" in chunk ? chunk.index : undefined;
+  const content = ensureBlockInBundle(bundle, index);
+  if (!content) return;
+
+  switch (chunk.type) {
+    case "block_start":
+      if (chunk.blockType === "reasoning") {
+        content.state.isThinking = true;
+        content.thinkingStartedAt = Date.now();
+      } else {
+        // 正文/工具通道开块即代表思考通道已让位
+        resetThinkingInBundle(bundle);
+      }
+      break;
+    case "reasoning_delta":
+      content.reasoningContent =
+        (content.reasoningContent || "") + (chunk.text || "");
+      break;
+    case "text_delta":
+      resetThinkingInBundle(bundle);
+      content.state.isThinking = false;
+      content.content = (content.content || "") + (chunk.text || "");
+      break;
+    case "tool_call_delta": {
+      resetThinkingInBundle(bundle);
+      if (!content.metadata) content.metadata = {};
+      if (!Array.isArray(content.metadata.toolCalls)) content.metadata.toolCalls = [];
+      const list = content.metadata.toolCalls;
+      let entry: ToolCallEntry | undefined;
+      if (chunk.toolCallId) entry = (list as ToolCallEntry[]).find((tc) => tc.id === chunk.toolCallId);
+      else if (list.length > 0) entry = list[list.length - 1];
+      if (!entry) {
+        entry = {
+          id: chunk.toolCallId || "",
+          index: list.length,
+          type: "function",
+          name: chunk.name || "",
+          arguments: "",
+          metadata: {},
+        };
+        list.push(entry);
+      }
+      if (chunk.name && !entry.name) entry.name = chunk.name;
+      if (chunk.argumentsDelta) entry.arguments += chunk.argumentsDelta;
+      break;
+    }
+    case "block_end":
+      // 完整块应用（与领域事件 assistant/message 的整包块共用同一转换）
+      if (chunk.block) {
+        applyCompleteBlock(content, chunk.block);
+      }
+      break;
+    case "usage":
+      // usage 为消息级：挂 bundle.metadata（tokenUsage 按消息束求和，不落块、不重复计数）
+      bundle.metadata = { ...(bundle.metadata || {}), usage: chunk.usage };
+      break;
+    case "finish":
+      // (usage 为协议独立事件，由 case "usage" 承载，finish 不带 usage)
+      bundle.metadata = {
+        ...bundle.metadata,
+        ...(chunk.finishReason ? { finishReason: chunk.finishReason } : {}),
+      };
+      content.state.isStreaming = false;
+      content.state.isThinking = false;
+      // 同一消息束的其余块也复位流式态（块级 isStreaming 仅展示瞬态）
+      for (const b of bundle.blocks) {
+        b.state.isStreaming = false;
+        b.state.isThinking = false;
+      }
+      break;
+    default:
+      break;
+  }
+}
+
+/** 终态事件（事件数组记录）；delta 类瞬态不记录（block_end 携带完整块可重建） */
+function isTerminalEvent(type: string): boolean {
+  return !(
+    type === "block_start" ||
+    type === "text_delta" ||
+    type === "reasoning_delta" ||
+    type === "tool_call_delta"
+  );
+}
+
+/**
+ * live 事件应用（记录终态事件到事件数组后定位写 store）。
+ * 供常驻接收与"暂存消费"共用，保证事件数组与树一致（load-more re-fold 不丢 live 尾部）。
+ * 恒为 live 模式：暂存消费的也是"实时到达但当时无缓存"的事件，副作用（刷计划缓存、维护交互卡）
+ * 必须照常执行——刷新后待批卡能恢复正是靠这条路径消费 SSE 补发的 ask_requested。
+ */
+export function applyLiveChunk(
+  sessionStore: ProjectorSessionStore,
+  sessionId: string,
+  chunk: ProjectorChunk,
+): void {
+  const sessionState = sessionStore.getSessionState(sessionId);
+  // 事件数组：live 终态事件追加（delta 由 block_end 重建，不记录）
+  if (isTerminalEvent(chunk.type)) {
+    if (!sessionState.eventLog) sessionState.eventLog = [];
+    sessionState.eventLog.push(chunk);
+  }
+  applyChunkToStore(sessionStore, sessionId, chunk, "live");
+}
+
+/**
+ * 事件到达投影(接收链路常驻入口):有缓存 → applyLiveChunk;无缓存 → 暂存 finish 后事件。
+ */
+export function projectChunk(
+  sessionStore: ProjectorSessionStore,
+  sessionId: string,
+  chunk: ProjectorChunk,
+): void {
+  const span = perfStartScoped("live.chunk", chunk.type);
+  try {
+    const sessionState = sessionStore.getSessionState(sessionId);
+
+    // 会话级交互卡以 sessionId 唯一锚点、与回合缓存无关：先于 hasCache 门控直写，
+    // 否则「未打开过内容的会话」（刷新后的非当前会话、另一窗口正在跑的会话）在 store 里
+    // 看不到 pendingAsk，侧边栏等会话级消费者失明。与 applyLiveChunk 的 live 分支同值幂等双写。
+    if (chunk.type === "ask_requested") {
+      sessionStore.upsertSessionPendingAsk(sessionId, toPendingAsk(chunk));
+    } else if (chunk.type === "ask_resolved") {
+      sessionStore.removeSessionPendingAsk(sessionId, chunk.requestId);
+    }
+
+    const hasCache =
+      sessionState.loaded === true || (sessionState.turns?.length ?? 0) > 0;
+    if (!hasCache) {
+      stashEvent(sessionId, chunk);
+      return;
+    }
+    applyLiveChunk(sessionStore, sessionId, chunk);
+  } finally {
+    span?.end();
+  }
+}
+
+/**
+ * 事件数组折叠（加载/load-more 路径）：清空会话树后，把一批事件按序应用——全量重建。
+ * 与实时路径共用同一折叠器（applyChunkToStore），保证 replay 页 + live 增量收敛到同一棵树。
+ * 调用方需把"已加载事件页 + live 追加事件"合并传入（live 事件已在数组里，re-fold 天然保留）。
+ */
+export function foldEvents(
+  sessionStore: ProjectorSessionStore,
+  sessionId: string,
+  chunks: ProjectorChunk[],
+  reason: string = "unknown",
+): void {
+  const span = perfStart("replay.foldEvents");
+  try {
+    currentTurnBySession.set(sessionId, undefined);
+    sessionStore.setTurns(sessionId, []);
+    for (const chunk of chunks) {
+      applyChunkToStore(sessionStore, sessionId, chunk, "replay");
+    }
+    // 历史重放不复活工作态：JSONL 里 turn/start 无 turn/finish（后端重启/断连时终态未落盘）时，
+    // 折叠会置 isWorking + startedAt → 重开会话永久卡"正在流式中"。会话当前不在流式中
+    // （Bot 本地适配器无此方法，可选调用为 undefined，同样视为非流式）→ 折叠产物一律视为已终止。
+    // 流式中重折（load-more / 打开进行中的会话）跳过复位，live 事件照常接管。
+    if (!sessionStore.sessionIsStreaming?.(sessionId)) {
+      resetSessionTurnsTransientState(sessionStore, sessionId);
+    }
+  } finally {
+    // 可选链短路参数求值：关闭统计时不读 turns、不建 meta 对象
+    span?.end({
+      reason,
+      events: chunks.length,
+      turns: sessionStore.getTurns(sessionId)?.length ?? 0,
+    });
+  }
+}
+
+/**
+ * 复位单个回合的全部瞬态视图态（流终止的统一出口）。
+ * 此前瞬态复位散在多处且互不兜底：isWorking/retry 由 turn_end 复位；块级
+ * isStreaming/isThinking 只由 finish chunk 复位——错误路径 finish 永不到达、
+ * turn_end 分支不碰块级 state、stream_status_changed 兜底又只复位 isWorking，
+ * 任一环丢失即残留"正在流式/思考中"动画。统一在此一次清干净。
+ * 注意：展示层读取的是块级 state（TurnItem 经 item.source.state），束级
+ * bundle.state 仅类型兜底，两者一并复位。
+ */
+export function resetTurnTransientState(turn: Turn): void {
+  if (turn.state) {
+    turn.state.isWorking = false;
+    delete turn.state.retry;
+  }
+  for (const bundle of turn.messages ?? []) {
+    if (bundle.state?.isStreaming) bundle.state.isStreaming = false;
+    if (bundle.state?.isThinking) bundle.state.isThinking = false;
+    for (const block of bundle.blocks ?? []) {
+      if (block.state?.isStreaming) block.state.isStreaming = false;
+      if (block.state?.isThinking) block.state.isThinking = false;
+    }
+  }
+}
+
+/**
+ * 会话级流终止兜底：复位该会话所有回合的瞬态视图态。
+ * 由 stream_status_changed 非 running 时调用（与输入区 isStreaming 复位同源同批），
+ * 调用方须保证在子会话提前 return 之前执行——否则子代理/bot 回合会永久卡流式中。
+ */
+export function resetSessionTurnsTransientState(
+  sessionStore: ProjectorSessionStore,
+  sessionId: string,
+): void {
+  const turns = sessionStore.getTurns(sessionId) || [];
+  for (const turn of turns) {
+    resetTurnTransientState(turn);
+  }
+}
