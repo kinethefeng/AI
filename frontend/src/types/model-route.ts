@@ -33,6 +33,17 @@ export interface ExecutionResult {
   unfinished: string[];
 }
 
+export interface ModelRouteStepRecord {
+  step: number;
+  stage: ModelRouteCycleStage;
+  cycle: number;
+  modelName?: string;
+  provider?: string;
+  intent?: string;
+  scope?: "local" | "cloud";
+  reason?: string;
+}
+
 export interface DataPrepRouteSummary {
   status: "pending" | "completed" | "failed";
   source?: Record<string, unknown>;
@@ -62,6 +73,7 @@ export interface ModelRouteSummary {
   finalModelName?: string;
   plan?: ExecutionPlan;
   result?: ExecutionResult;
+  steps?: ModelRouteStepRecord[];
 }
 
 export interface ModelRoutePreview {

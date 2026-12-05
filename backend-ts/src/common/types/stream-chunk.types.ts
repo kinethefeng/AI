@@ -23,6 +23,11 @@ export interface StreamUsage {
     /** 缓存未命中的 token 数（DeepSeek 特有） */
     missed?: number;
   };
+  /** 本次请求归属：local=本地执行模型，cloud=云端规划/验证模型。 */
+  scope?: "local" | "cloud";
+  /** 本次请求所处路由阶段；single 表示未启用双模型。 */
+  stage?: "single" | "data-prep" | "planner" | "executor" | "verifier";
+  modelName?: string;
 }
 
 /**

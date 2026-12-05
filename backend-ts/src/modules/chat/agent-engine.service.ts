@@ -26,7 +26,7 @@ import type {
   ImageRefContent,
 } from "../plugins/api/plugin-api";
 import { RequestContext } from "../../common/context/request-context";
-import { ISessionContext } from "./session-context";
+import { ISessionContext, type ModelConfig } from "./session-context";
 import { SessionStreamEvent } from "./types/event-chunk.types";
 import { BlockAssembler } from "./block-assembler";
 import {
@@ -46,7 +46,9 @@ import {
 } from "./model-route-intent.util";
 import type {
   ModelRouteAssistantDecision,
+  ModelRouteCycleStage,
   ModelRouteRequestOptions,
+  ModelRouteStepRecord,
 } from "./model-route.types";
 import {
   FAKE_TOOL_CALL_INSTRUCTION,
@@ -517,6 +519,8 @@ export class AgentEngine {
       dataSourcePaths: dataRoute ? turnRoute.sourcePaths : undefined,
     });
     const routeActive = turnRouter.isActive();
+    /** 本回合逐步执行归属；随 routeSummary/finishMeta 一起持久化为可重放轨迹。 */
+    const routeStepRecords: ModelRouteStepRecord[] = [];
 
     // 确定性数据准备：云端只决策、本地只执行，7B 不参与文件/参数决策。
     // 命中时直接完成 data-prep 并推进到 planner；失败则回退原有 LLM data-prep 链路。
@@ -573,6 +577,25 @@ export class AgentEngine {
 
           this.logger.log(
             `[DETERMINISTIC-PREP] 注入完成(mode=${cleaningMode},upload=${uploadToCloud},save=${saveLocally})，推进 planner：${prep.sourceName}`,
+          );
+
+          // 确定性清洗不经过 LLM，但必须让 UI 看见这一步由本地执行器完成。
+          await this.publishExplicitModelRoute(
+            sessionContext,
+            turnId,
+            turnRouter,
+            routeStepRecords,
+            {
+              step: 0,
+              stage: "data-prep",
+              cycle: turnRouter.getCycle(),
+              modelName:
+                routerRuntime?.executor?.modelName ??
+                turnRouter.getSummary().executorModelName,
+              provider: routerRuntime?.executor?.provider?.id,
+              intent: turnRouter.getSummary().intent,
+              scope: "local",
+            },
           );
         }
       } catch (error: any) {
@@ -651,7 +674,16 @@ export class AgentEngine {
           ...(routeActive ? { routeSummary: turnRouter.getSummary() } : {}),
         });
         if (routeActive) {
-          await this.publishModelRoute(sessionContext, turnId, turnRouter, 0);
+          await this.publishModelRoute(
+            sessionContext,
+            turnId,
+            turnRouter,
+            0,
+            undefined,
+            undefined,
+            undefined,
+            routeStepRecords,
+          );
         }
 
         // ── 4. 用户消息:user/message 入库 + 发布 user_message(与入库同位置) ──
@@ -806,6 +838,9 @@ export class AgentEngine {
           turnRouter,
           iterationCount,
           routeStep,
+          undefined,
+          undefined,
+          routeStepRecords,
         );
       }
 
@@ -1099,6 +1134,8 @@ export class AgentEngine {
               routeStep,
               reason,
               simpleLocalRoute,
+              true,
+              routeStepRecords,
             );
             businessReason = undefined;
             finalError = undefined;
@@ -1144,6 +1181,8 @@ export class AgentEngine {
               routeStep,
               "fake_tool_json_timeout",
               simpleLocalRoute,
+              true,
+              routeStepRecords,
             );
           } else {
             businessReason = "timeout";
@@ -1173,6 +1212,8 @@ export class AgentEngine {
               routeStep,
               "local_model_timeout",
               simpleLocalRoute,
+              true,
+              routeStepRecords,
             );
           } else {
             businessReason = "timeout";
@@ -1204,6 +1245,7 @@ export class AgentEngine {
               routeStep,
               undefined,
               lastRequestObservation,
+              routeStepRecords,
             );
           }
         }
@@ -1235,6 +1277,7 @@ export class AgentEngine {
               : {}),
           },
         });
+        this.attachUsageScopeToMessage(assistantMessage, routeStep, modelConfig);
 
         // 意图防抖兜底（Level 2）：用户想启动软件，但模型既没调用任何工具、又回了
         // “我无法直接打开软件”这类话术时，追加一句可操作提示。只加提示，不改写原话、
@@ -1471,6 +1514,7 @@ export class AgentEngine {
                   routeStep.stage === "data-prep" ? "data_prep_tool_exception" : "executor_tool_exception",
                   simpleLocalRoute,
                   false,
+                  routeStepRecords,
                 );
               } else {
                 businessReason = businessReason ?? "error";
@@ -1534,6 +1578,8 @@ export class AgentEngine {
                 iterationCount,
                 routeStep ?? undefined,
                 routeReason,
+                undefined,
+                routeStepRecords,
               );
             }
           } else if (execResult && appendedResults.length > 0) {
@@ -1587,6 +1633,8 @@ export class AgentEngine {
               iterationCount,
               routeStep,
               routeDecision.reason,
+              undefined,
+              routeStepRecords,
             );
           }
         }
@@ -1723,7 +1771,16 @@ export class AgentEngine {
             : sessionContext.getModelConfig().modelName
               ? { modelName: sessionContext.getModelConfig().modelName }
               : {}),
-          ...(routeActive ? { routeSummary: turnRouter.getSummary() } : {}),
+          ...(routeActive
+            ? {
+                routeSummary: {
+                  ...turnRouter.getSummary(),
+                  ...(routeStepRecords.length
+                    ? { steps: [...routeStepRecords] }
+                    : {}),
+                },
+              }
+            : {}),
         };
 
         // 落盘失败不能阻止回合收口：存储层对 EMFILE/ENFILE 已有退避重试，
@@ -1773,6 +1830,8 @@ export class AgentEngine {
             iterationCount,
             undefined,
             finalFinishReason,
+            undefined,
+            routeStepRecords,
           );
         }
 
@@ -1784,7 +1843,16 @@ export class AgentEngine {
             error: finalError,
             usage: finalUsage,
             totalDurationMs: loopDuration,
-            ...(routeActive ? { routeSummary: turnRouter.getSummary() } : {}),
+            ...(routeActive
+              ? {
+                  routeSummary: {
+                    ...turnRouter.getSummary(),
+                    ...(routeStepRecords.length
+                      ? { steps: [...routeStepRecords] }
+                      : {}),
+                  },
+                }
+              : {}),
             contextStats: contextStats
               ? {
                   ...contextStats,
@@ -1865,6 +1933,7 @@ export class AgentEngine {
     reason: string,
     simpleLocal: boolean,
     appendFallback = true,
+    stepRecords?: ModelRouteStepRecord[],
   ): Promise<boolean> {
     const dataPrep = routeStep.stage === "data-prep";
     if (dataPrep) router.stopDataPrep(reason);
@@ -1888,6 +1957,8 @@ export class AgentEngine {
       step,
       routeStep,
       reason,
+      undefined,
+      stepRecords,
     );
     return !dataPrep && !simpleLocal;
   }
@@ -1901,30 +1972,146 @@ export class AgentEngine {
     routeStep?: ModelRouteRequestOptions,
     reason?: string,
     requestObservation?: RequestObservation,
+    stepRecords?: ModelRouteStepRecord[],
   ): Promise<void> {
     try {
       const summary = router.getSummary();
+      const stage = routeStep?.stage ?? router.getStage();
+      const cycle = routeStep?.cycle ?? router.getCycle();
+      const modelName = routeStep?.modelConfig.modelName ?? router.getFinalModelName();
+      const provider = routeStep?.modelConfig.provider?.id;
+      const scope = this.resolveRouteScope(stage, routeStep?.modelConfig);
+
+      if (stepRecords) {
+        this.upsertModelRouteStep(stepRecords, {
+          step,
+          stage,
+          cycle,
+          modelName,
+          provider,
+          intent: summary.intent,
+          scope,
+          ...(reason ? { reason } : {}),
+        });
+      }
+
+      const scopedObservation =
+        requestObservation?.usage
+          ? {
+              ...requestObservation,
+              usage: {
+                ...requestObservation.usage,
+                ...this.buildUsageScope(stage, routeStep?.modelConfig),
+              },
+            }
+          : requestObservation;
+
       await sessionContext.publishStream({
         type: "model_route",
         turnId,
         active: router.isActive(),
-        stage: routeStep?.stage ?? router.getStage(),
-        cycle: routeStep?.cycle ?? router.getCycle(),
+        stage,
+        cycle,
         step,
-        modelName: routeStep?.modelConfig.modelName ?? router.getFinalModelName(),
-        provider: routeStep?.modelConfig.provider?.id,
+        modelName,
+        provider,
         intent: summary.intent,
         durationMs: summary.durationMs,
-        ...(requestObservation ? { requestObservation } : {}),
+        ...(scopedObservation ? { requestObservation: scopedObservation } : {}),
         ...(reason ? { reason } : {}),
         ...(summary.fallbackReason ? { fallbackReason: summary.fallbackReason } : {}),
-        summary,
+        summary: {
+          ...summary,
+          ...(stepRecords?.length ? { steps: [...stepRecords] } : {}),
+        },
       });
     } catch (error: any) {
       this.logger.warn(
         `[model-route] publish failed for ${sessionContext.sessionId}: ${error?.message ?? error}`,
       );
     }
+  }
+
+  /** 确定性本地清洗等不经 LLM 的步骤，也要在对话里明确“谁在处理”。 */
+  private async publishExplicitModelRoute(
+    sessionContext: ISessionContext,
+    turnId: string,
+    router: TurnModelRouter,
+    stepRecords: ModelRouteStepRecord[],
+    record: ModelRouteStepRecord,
+  ): Promise<void> {
+    try {
+      this.upsertModelRouteStep(stepRecords, record);
+      const summary = router.getSummary();
+      await sessionContext.publishStream({
+        type: "model_route",
+        turnId,
+        active: router.isActive(),
+        stage: record.stage,
+        cycle: record.cycle,
+        step: record.step,
+        modelName: record.modelName,
+        provider: record.provider,
+        intent: record.intent ?? summary.intent,
+        durationMs: summary.durationMs,
+        summary: {
+          ...summary,
+          steps: [...stepRecords],
+        },
+      });
+    } catch (error: any) {
+      this.logger.warn(
+        `[model-route] explicit publish failed for ${sessionContext.sessionId}: ${error?.message ?? error}`,
+      );
+    }
+  }
+
+  private upsertModelRouteStep(
+    records: ModelRouteStepRecord[],
+    record: ModelRouteStepRecord,
+  ): void {
+    const index = records.findIndex(
+      (item) =>
+        item.step === record.step &&
+        item.stage === record.stage &&
+        item.cycle === record.cycle,
+    );
+    if (index >= 0) records[index] = { ...records[index], ...record };
+    else records.push(record);
+    records.sort(
+      (a, b) => a.cycle - b.cycle || a.step - b.step || a.stage.localeCompare(b.stage),
+    );
+  }
+
+  private resolveRouteScope(
+    stage: ModelRouteCycleStage,
+    modelConfig?: ModelConfig,
+  ): "local" | "cloud" {
+    if (stage === "data-prep" || stage === "executor") return "local";
+    if (stage === "planner" || stage === "verifier") return "cloud";
+    return isLocalModelProvider(modelConfig?.provider) ? "local" : "cloud";
+  }
+
+  private buildUsageScope(
+    stage: ModelRouteCycleStage,
+    modelConfig?: ModelConfig,
+  ): { scope: "local" | "cloud"; stage: ModelRouteCycleStage; modelName?: string } {
+    return {
+      scope: this.resolveRouteScope(stage, modelConfig),
+      stage,
+      ...(modelConfig?.modelName ? { modelName: modelConfig.modelName } : {}),
+    };
+  }
+
+  private attachUsageScopeToMessage(
+    message: Message | null,
+    routeStep: ModelRouteRequestOptions | null,
+    modelConfig: ModelConfig,
+  ): void {
+    const usage = message?.metadata?.usage as unknown as Record<string, unknown> | undefined;
+    if (!usage || typeof usage !== "object") return;
+    const stage = routeStep?.stage ?? "single";
+    Object.assign(usage, this.buildUsageScope(stage, modelConfig));
   }
 
   /**

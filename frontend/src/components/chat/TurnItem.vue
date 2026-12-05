@@ -62,7 +62,8 @@
     </template>
 
     <!-- 双模型协作状态：即使模型尚未产出正文也能看到当前阶段。 -->
-    <ModelRouteStatus v-if="routeSummary || routeCurrent" :summary="routeSummary" :current="routeCurrent" />
+    <ModelRouteStatus v-if="routeSummary || routeCurrent" :summary="routeSummary" :current="routeCurrent"
+      :steps="routeSteps" />
 
     <!-- ============================================ -->
     <!-- Assistant 部分（有回复时） -->
@@ -227,7 +228,7 @@ import { useI18n } from "vue-i18n";
 import { Alert16Regular, BrainCircuit20Regular, Wrench24Filled, ChevronDown12Regular, BookOpen16Regular } from "@vicons/fluent";
 import { FileItem, Avatar } from "../ui";
 import ModelRouteStatus, { type ModelRouteLiveState } from './ModelRouteStatus.vue';
-import type { ModelRouteSummary } from '@/types/model-route';
+import type { ModelRouteStepRecord, ModelRouteSummary } from '@/types/model-route';
 import { formatTime } from '../../utils';
 import { toResourceUrl } from '../../utils/url';
 import { isVisionImageMediaType } from '@/utils/media-type';
@@ -767,6 +768,12 @@ const routeSummary = computed<ModelRouteSummary | null>(() =>
 const routeCurrent = computed<ModelRouteLiveState | null>(() =>
   (assistantMetadata.value?.modelRoute as ModelRouteLiveState | undefined) ?? null,
 );
+const routeSteps = computed<ModelRouteStepRecord[]>(() => {
+  const metadataSteps = assistantMetadata.value?.modelRouteSteps;
+  if (Array.isArray(metadataSteps)) return metadataSteps as ModelRouteStepRecord[];
+  const summarySteps = routeSummary.value?.steps;
+  return Array.isArray(summarySteps) ? summarySteps : [];
+});
 
 // 错误卡片形态：网络中断类（新 finishReason=network_error，或历史遗留的裸传输错误
 // errorDetail="terminated"/UND_ERR_*）显示友好提示，其余走通用 API 错误卡
@@ -851,22 +858,46 @@ const durationText = computed(() => {
   return formatDuration(ms);
 });
 
+type TokenBucket = { promptTokens: number; completionTokens: number; totalTokens: number };
+const emptyTokenBucket = (): TokenBucket => ({
+  promptTokens: 0,
+  completionTokens: 0,
+  totalTokens: 0,
+});
+const addTokenBucket = (target: TokenBucket, usage: Record<string, any>): void => {
+  target.promptTokens += usage.promptTokens || 0;
+  target.completionTokens += usage.completionTokens || 0;
+  target.totalTokens += usage.totalTokens || 0;
+};
+
 const tokenUsage = computed(() => {
   if (!props.turn.messages || props.turn.messages.length === 0) return null;
-  let totalPromptTokens = 0;
-  let totalCompletionTokens = 0;
-  let totalTokens = 0;
-  // usage 已在折叠器写入 assistant bundle.metadata（消息级，不再逐块求和）
+  const total = emptyTokenBucket();
+  const local = emptyTokenBucket();
+  const cloud = emptyTokenBucket();
+  const unscoped = emptyTokenBucket();
+  let hasScopedUsage = false;
+  let hasUnscopedUsage = false;
+  // usage 已在折叠器写入 assistant bundle.metadata（消息级，不再逐块求和）。
+  // 新消息带 scope，可按本地/云端分账；旧消息没有 scope，则保留到“其他”桶。
   for (const m of props.turn.messages) {
-    const usage = m.metadata?.usage;
-    if (usage) {
-      totalPromptTokens += usage.promptTokens || 0;
-      totalCompletionTokens += usage.completionTokens || 0;
-      totalTokens += usage.totalTokens || 0;
+    const usage = m.metadata?.usage as Record<string, any> | undefined;
+    if (!usage) continue;
+    addTokenBucket(total, usage);
+    if (usage.scope === 'local' || usage.scope === 'cloud') {
+      addTokenBucket(usage.scope === 'local' ? local : cloud, usage);
+      hasScopedUsage = true;
+    } else {
+      addTokenBucket(unscoped, usage);
+      hasUnscopedUsage = true;
     }
   }
-  if (totalTokens === 0) return null;
-  return { promptTokens: totalPromptTokens, completionTokens: totalCompletionTokens, totalTokens };
+  if (total.totalTokens === 0) return null;
+  return {
+    ...total,
+    ...(hasScopedUsage ? { local, cloud } : {}),
+    ...(hasUnscopedUsage ? { unscoped } : {}),
+  };
 });
 
 // ============================================

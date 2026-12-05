@@ -55,6 +55,8 @@ export default {
     favoriteModels: '收藏模型',
     manageModels: '模型管理',
     dualModel: '双模型协作',
+    dualModelBadge: 'A+B',
+    dualModelTitle: 'A+B 双模型：A 云端规划 {cloud} / B 本地执行 {local}',
     plannerModel: '云端规划模型',
     executorModel: '本地执行模型',
     maxExecutorSteps: '本地执行步数上限',
@@ -124,6 +126,12 @@ export default {
       partial: '部分完成',
       failed: '失败',
     },
+    steps: '执行链路（谁在处理）',
+    scopeLocal: '本地',
+    scopeCloud: '云端',
+    single: '单模型',
+    stepNo: '第 {step} 步',
+    unknownModel: '未知模型',
   },
 
   // ── 工具栏 ──
@@ -364,7 +372,9 @@ export default {
     branching: '分支中…',
     // 操作条同一行的元信息（MessageActions.vue）
     tokenUsage: '用量 {count} tok',
+    tokenUsageSplit: '用量 {total} · 云 {cloud} · 本 {local}',
     tokenUsageDetail: 'Prompt {prompt} · Completion {completion} · Total {total}',
+    tokenUsageSplitDetail: '云端 {cloud} tok · 本地 {local} tok · 其他 {other} tok',
     durationSeconds: '{seconds} 秒',
     durationMinutes: '{minutes} 分 {seconds} 秒',
   },

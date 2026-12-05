@@ -649,7 +649,27 @@ const handleThinkingEffortChange = (effort: string) => {
   emit('config-change', configChanges);
 };
 
+const shortModelName = (id?: string | null): string => {
+  if (!id) return '';
+  const model = models.value.find((item) => item.id === id);
+  return (model?.modelName || id).split('/').pop() || '';
+};
+
+const dualModelNames = computed(() => {
+  const routing = props.config?.modelRouting;
+  if (!routing || (routing.mode !== 'on' && routing.mode !== 'auto')) return null;
+  if (!routing.plannerModelId && !routing.executorModelId) return null;
+  return {
+    cloud: shortModelName(routing.plannerModelId) || t('chat.input.plannerModel'),
+    local: shortModelName(routing.executorModelId) || t('chat.input.executorModel'),
+  };
+});
+
 const currentModelNameOnly = computed(() => {
+  const dual = dualModelNames.value;
+  if (dual) {
+    return `${t('chat.input.dualModelBadge')} · ${dual.cloud} / ${dual.local}`;
+  }
   const model = currentModel.value;
   return model ? model.modelName.split("/").pop() : t('chat.input.selectModel');
 });
@@ -662,9 +682,14 @@ const modelSourceHint = computed(() => {
 });
 
 const modelButtonTitle = computed(() => {
-  const base = modelSourceHint.value
-    ? `${currentModelNameOnly.value} · ${modelSourceHint.value}`
-    : currentModelNameOnly.value;
+  const dual = dualModelNames.value;
+  const routeBase = dual
+    ? t('chat.input.dualModelTitle', { cloud: dual.cloud, local: dual.local })
+    : null;
+  const base = routeBase
+    ?? (modelSourceHint.value
+      ? `${currentModelNameOnly.value} · ${modelSourceHint.value}`
+      : currentModelNameOnly.value);
   return props.configLocked
     ? `${base} · ${t('chat.input.configLockedHint')}`
     : modelSourceHint.value

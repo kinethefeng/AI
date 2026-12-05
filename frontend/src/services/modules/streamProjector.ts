@@ -1142,8 +1142,13 @@ export function applyChunkToStore(
     const turns = sessionStore.getTurns(sessionId) || [];
     const turn = turns.find((t) => t.id === chunk.turnId);
     if (turn) {
+      const summarySteps = chunk.summary?.steps;
+      const routeSteps = Array.isArray(summarySteps)
+        ? summarySteps
+        : turn.metadata?.modelRouteSteps;
       turn.metadata = {
         ...(turn.metadata || {}),
+        ...(Array.isArray(routeSteps) ? { modelRouteSteps: routeSteps } : {}),
         modelRoute: {
           active: chunk.active,
           stage: chunk.stage,
@@ -1230,6 +1235,9 @@ export function applyChunkToStore(
           ? { totalDurationMs: chunk.totalDurationMs }
           : {}),
         ...(chunk.routeSummary ? { routeSummary: chunk.routeSummary } : {}),
+        ...(Array.isArray(chunk.routeSummary?.steps)
+          ? { modelRouteSteps: chunk.routeSummary!.steps }
+          : {}),
       };
       if (!Array.isArray(turn.messages)) turn.messages = [];
       const lastAssistantBundle = [...turn.messages]

@@ -33,7 +33,11 @@ export interface StreamUsage {
         missed?: number;
       }
     | number;
-}
+    /** 本地/云端归属；旧会话可能没有该字段。 */
+    scope?: "local" | "cloud";
+    stage?: "single" | "data-prep" | "planner" | "executor" | "verifier";
+    modelName?: string;
+    }
 
 /**
  * LLM 流式 chunk 判别联合

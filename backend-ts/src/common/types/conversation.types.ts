@@ -219,6 +219,10 @@ export interface TokenUsage {
   totalTokens: number;
   /** 推理 token（单独统计，对应思考块） */
   reasoningTokens?: number;
+  /** 本地/云端归属；由 AgentEngine 在落库前写入。 */
+  scope?: "local" | "cloud";
+  stage?: "single" | "data-prep" | "planner" | "executor" | "verifier";
+  modelName?: string;
 }
 
 /** 真实消息 */

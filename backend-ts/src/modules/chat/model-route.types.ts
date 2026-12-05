@@ -102,6 +102,19 @@ export interface ModelRouteAssistantDecision {
   reason?: string;
 }
 
+/** 单步执行归属：前端据此回答“这一步是谁在处理”。 */
+export interface ModelRouteStepRecord {
+  /** 0 表示确定性本地清洗等主循环前的准备步骤。 */
+  step: number;
+  stage: ModelRouteCycleStage;
+  cycle: number;
+  modelName?: string;
+  provider?: string;
+  intent?: string;
+  scope?: "local" | "cloud";
+  reason?: string;
+}
+
 export interface DataPrepRouteSummary {
   status: "pending" | "completed" | "failed";
   source?: Record<string, unknown>;
@@ -134,4 +147,6 @@ export interface ModelRouteSummary {
   finalModelName?: string;
   plan?: ExecutionPlan;
   result?: ExecutionResult;
+  /** 逐步执行轨迹；历史回合据此重放“谁在处理”。 */
+  steps?: ModelRouteStepRecord[];
 }

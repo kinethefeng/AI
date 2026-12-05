@@ -55,6 +55,8 @@
     favoriteModels: 'Favorite Models',
     manageModels: 'Manage Models',
     dualModel: 'Dual-model collaboration',
+    dualModelBadge: 'A+B',
+    dualModelTitle: 'A+B dual model: A cloud planner {cloud} / B local executor {local}',
     plannerModel: 'Cloud planner',
     executorModel: 'Local executor',
     maxExecutorSteps: 'Max local executor steps',
@@ -124,6 +126,12 @@
       partial: 'Partial',
       failed: 'Failed',
     },
+    steps: 'Execution trail (who handled it)',
+    scopeLocal: 'Local',
+    scopeCloud: 'Cloud',
+    single: 'Single model',
+    stepNo: 'Step {step}',
+    unknownModel: 'Unknown model',
   },
 
   // ── 工具栏 ──
@@ -364,7 +372,9 @@
     branching: 'Branching…',
     // Meta info sharing the action row (MessageActions.vue)
     tokenUsage: 'Usage {count} tok',
+    tokenUsageSplit: 'Usage {total} · cloud {cloud} · local {local}',
     tokenUsageDetail: 'Prompt {prompt} · Completion {completion} · Total {total}',
+    tokenUsageSplitDetail: 'Cloud {cloud} tok · Local {local} tok · Other {other} tok',
     durationSeconds: '{seconds}s',
     durationMinutes: '{minutes}m {seconds}s',
   },

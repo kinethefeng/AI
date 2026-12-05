@@ -19,6 +19,22 @@
       <span v-for="item in metaItems" :key="item.label">{{ item.label }}: {{ item.value }}</span>
     </div>
 
+    <details v-if="stepRecords.length" class="model-route-details model-route-details--steps">
+      <summary>{{ t('chat.modelRoute.steps') }}</summary>
+      <ol class="model-route-step-list">
+        <li v-for="record in stepRecords" :key="`${record.cycle}-${record.step}-${record.stage}`"
+          class="model-route-step" :class="{ 'model-route-step--current': isCurrentRecord(record) }">
+          <span class="model-route-step__stage">{{ stageLabel(record.stage) }}</span>
+          <span class="model-route-step__model">
+            {{ scopeLabel(record.scope) }} · {{ record.modelName || t('chat.modelRoute.unknownModel') }}
+          </span>
+          <span v-if="record.step > 0" class="model-route-step__no">
+            {{ t('chat.modelRoute.stepNo', { step: record.step }) }}
+          </span>
+        </li>
+      </ol>
+    </details>
+
     <p v-if="fallbackReason" class="model-route-status__notice">{{ fallbackReason }}</p>
     <p v-if="stopReason" class="model-route-status__notice">{{ stopReason }}</p>
 
@@ -55,7 +71,11 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
-import type { ModelRouteCycleStage, ModelRouteSummary } from '@/types/model-route'
+import type {
+  ModelRouteCycleStage,
+  ModelRouteStepRecord,
+  ModelRouteSummary,
+} from '@/types/model-route'
 
 export interface ModelRouteLiveState {
   active: boolean
@@ -73,6 +93,7 @@ export interface ModelRouteLiveState {
 const props = defineProps<{
   summary?: ModelRouteSummary | null
   current?: ModelRouteLiveState | null
+  steps?: ModelRouteStepRecord[] | null
 }>()
 const { t } = useI18n()
 
@@ -95,6 +116,27 @@ const resultLabel = computed(() => {
   const status = props.summary?.result?.status
   return status ? t(`chat.modelRoute.resultStatus.${status}`) : ''
 })
+const stepRecords = computed(() => {
+  if (Array.isArray(props.steps) && props.steps.length) return props.steps
+  if (Array.isArray(props.summary?.steps) && props.summary!.steps!.length) {
+    return props.summary!.steps!
+  }
+  return []
+})
+const stageLabel = (stage: ModelRouteCycleStage): string => {
+  if (stage === 'single') return t('chat.modelRoute.single')
+  if (stage === 'data-prep') return t('chat.modelRoute.dataPrep')
+  return t(`chat.modelRoute.${stage}`)
+}
+const scopeLabel = (scope?: 'local' | 'cloud'): string => {
+  if (scope === 'local') return t('chat.modelRoute.scopeLocal')
+  if (scope === 'cloud') return t('chat.modelRoute.scopeCloud')
+  return ''
+}
+const isCurrentRecord = (record: ModelRouteStepRecord): boolean =>
+  props.current?.stage === record.stage &&
+  props.current?.cycle === record.cycle &&
+  (props.current?.step === record.step || record.step === 0)
 const metaItems = computed(() => {
   const items: Array<{ label: string; value: string | number }> = []
   const summary = props.summary
@@ -131,6 +173,12 @@ const metaItems = computed(() => {
 .model-route-stage--current .model-route-stage__dot { background: var(--gd-color-primary); }
 .model-route-stage--muted { opacity: .65; }
 .model-route-status__meta { display: flex; flex-wrap: wrap; gap: 4px 12px; margin-top: 7px; font-size: 11px; color: var(--gd-color-text-gray); }
+.model-route-step-list { margin: 5px 0 0; padding-left: 18px; }
+.model-route-step { display: flex; flex-wrap: wrap; gap: 4px 8px; padding: 2px 0; color: var(--gd-color-text-gray); }
+.model-route-step--current { color: var(--gd-color-primary); font-weight: 600; }
+.model-route-step__stage { min-width: 68px; }
+.model-route-step__model { font-family: monospace; }
+.model-route-step__no { opacity: .75; }
 .model-route-status__notice { margin: 7px 0 0; font-size: 11px; line-height: 1.5; color: #f59e0b; }
 .model-route-details { margin-top: 7px; font-size: 11px; }
 .model-route-details summary { cursor: pointer; color: var(--gd-color-text-gray); }

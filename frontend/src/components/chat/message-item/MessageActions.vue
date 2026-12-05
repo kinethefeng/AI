@@ -95,6 +95,9 @@ interface TokenUsageLike {
   promptTokens: number;
   completionTokens: number;
   totalTokens: number;
+  local?: TokenUsageLike;
+  cloud?: TokenUsageLike;
+  unscoped?: TokenUsageLike;
 }
 
 const props = defineProps<{
@@ -130,20 +133,35 @@ const durationText = computed(() => {
 });
 
 const tokenSummary = computed(() => {
-  if (!props.tokenUsage) return '';
-  return t('chat.messageActions.tokenUsage', {
-    count: formatCompactTokens(props.tokenUsage.totalTokens),
+  const usage = props.tokenUsage;
+  if (!usage) return '';
+  if (!usage.local && !usage.cloud) {
+    return t('chat.messageActions.tokenUsage', {
+      count: formatCompactTokens(usage.totalTokens),
+    });
+  }
+  return t('chat.messageActions.tokenUsageSplit', {
+    total: formatCompactTokens(usage.totalTokens),
+    cloud: formatCompactTokens(usage.cloud?.totalTokens ?? 0),
+    local: formatCompactTokens(usage.local?.totalTokens ?? 0),
   });
 });
 
 const tokenDetail = computed(() => {
   const usage = props.tokenUsage;
   if (!usage) return '';
-  return t('chat.messageActions.tokenUsageDetail', {
+  const base = t('chat.messageActions.tokenUsageDetail', {
     prompt: formatCompactTokens(usage.promptTokens),
     completion: formatCompactTokens(usage.completionTokens),
     total: formatCompactTokens(usage.totalTokens),
   });
+  if (!usage.local && !usage.cloud) return base;
+  const split = t('chat.messageActions.tokenUsageSplitDetail', {
+    cloud: formatCompactTokens(usage.cloud?.totalTokens ?? 0),
+    local: formatCompactTokens(usage.local?.totalTokens ?? 0),
+    other: formatCompactTokens(usage.unscoped?.totalTokens ?? 0),
+  });
+  return `${base}\n${split}`;
 });
 
 const emit = defineEmits<{
