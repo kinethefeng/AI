@@ -37,7 +37,8 @@ import {
 import { SessionLlmRequestBuilder } from "./session-llm-request.builder";
 import { TurnModelRouter } from "./turn-model-router";
 import { TurnOrchestrator, type TurnRoute } from "./turn-orchestrator";
-import { DeterministicDataPrepService } from "./deterministic-data-prep.service";
+import { DeterministicDataPrepService, type CleaningMode } from "./deterministic-data-prep.service";
+import { PiiRedactionService } from "./pii-redaction.service";
 import {
   isLocalModelProvider,
   isSimpleInteraction,
@@ -191,6 +192,9 @@ export class AgentEngine {
     /** 统一交互层：清洗完成后询问用户保存位置。 */
     @Optional()
     private readonly askService?: AskService,
+    /** 标准 PII 脱敏（安全模式）。 */
+    @Optional()
+    private readonly piiRedaction?: PiiRedactionService,
   ) {}
 
   /**
@@ -518,6 +522,10 @@ export class AgentEngine {
     // 命中时直接完成 data-prep 并推进到 planner；失败则回退原有 LLM data-prep 链路。
     const userTextForPrep = userTextOf(userMessage);
     let deterministicPrepTarget: string | undefined;
+    let cleaningMode: CleaningMode | undefined;
+    let uploadToCloud = false;
+    let saveLocally = true;
+    let saveDir: string | undefined;
     if (dataRoute && routeActive && this.deterministicDataPrep) {
       try {
         const prep = await this.deterministicDataPrep.prepare(
@@ -541,8 +549,30 @@ export class AgentEngine {
             content: prep.toolResponse.content,
           });
           deterministicPrepTarget = prep.targetName;
+          cleaningMode = prep.cleaningMode;
+          uploadToCloud = prep.uploadToCloud;
+          saveLocally = prep.saveLocally;
+          saveDir = prep.saveDir;
+
+          // 安全模式：对清洗产物做本地 PII 脱敏（映射表留本地）
+          if (cleaningMode === "safe" && this.piiRedaction) {
+            const workspace = sessionContext.getWorkspacePath?.();
+            const artifacts = meta.artifacts as Array<{ path?: string; name?: string }> | undefined;
+            const cleanedArtifact = artifacts?.find((a) => typeof a.path === "string" && /cleaned/i.test(String(a.name ?? "")));
+            if (workspace && cleanedArtifact?.path) {
+              const cleanedPath = path.resolve(workspace, cleanedArtifact.path);
+              if (fs.existsSync(cleanedPath)) {
+                if (/\.docx$/i.test(cleanedPath)) {
+                  await this.piiRedaction.redactDocx(cleanedPath);
+                } else {
+                  await this.piiRedaction.redactTextFile(cleanedPath);
+                }
+              }
+            }
+          }
+
           this.logger.log(
-            `[DETERMINISTIC-PREP] 注入完成，推进 planner：${prep.sourceName}`,
+            `[DETERMINISTIC-PREP] 注入完成(mode=${cleaningMode},upload=${uploadToCloud},save=${saveLocally})，推进 planner：${prep.sourceName}`,
           );
         }
       } catch (error: any) {
@@ -1656,9 +1686,13 @@ export class AgentEngine {
       if (turnId) {
         // 数据清洗 MVP：用户明确要求把整理结果放到桌面时，确定性交付清洗产物，
         // 不依赖本地 7B 是否愿意调用 py_file_copy（实测常失败）。
-        if (dataRoute && routeActive && !loopError) {
+        if (dataRoute && routeActive && !loopError && saveLocally) {
+          // 用户已在清洗方案卡片里选好目录时，直接交付到该目录（不重复询问）。
+          if (saveDir) {
+            await this.deliverToExplicitDir(sessionContext, turnRouter, turnId, saveDir);
+          }
           // 用户没有明确指定目标文件名时才询问保存位置；已指定则沿用原确定性交付。
-          if (deterministicPrepTarget) {
+          else if (deterministicPrepTarget) {
             await this.deliverDataPrepArtifact(
               sessionContext,
               turnRouter,
@@ -1957,6 +1991,37 @@ export class AgentEngine {
         content: [{ type: "text", text: content }],
       } as Message,
     ]);
+  }
+
+  /** 直接把清洗产物保存到用户选定的目录（不再二次询问）。 */
+  private async deliverToExplicitDir(
+    sessionContext: ISessionContext,
+    router: TurnModelRouter,
+    turnId: string,
+    targetDir: string,
+  ): Promise<void> {
+    try {
+      const artifact = router.getCleanedArtifact();
+      if (!artifact) return;
+      const workspace = sessionContext.getWorkspacePath?.();
+      if (!workspace) return;
+      const source = path.resolve(workspace, artifact.sourcePath);
+      if (!fs.existsSync(source)) return;
+
+      await fs.promises.mkdir(targetDir, { recursive: true });
+      const target = path.join(targetDir, artifact.defaultName);
+      await fs.promises.copyFile(source, target);
+      const bytes = fs.statSync(target).size;
+      router.recordDelivery(target, bytes);
+      await this.appendFallbackAssistantMessage(
+        sessionContext,
+        `清洗完成，文档已保存到：${target}（${bytes} 字节）。原始素材未改动。`,
+        { origin: "local_data_preparer", finishReason: "stop", turnId },
+      );
+      this.logger.log(`[DATA-PREP] delivered to explicit dir: ${target} (${bytes} bytes)`);
+    } catch (error: any) {
+      this.logger.warn(`[DATA-PREP] explicit-dir delivery failed: ${error?.message ?? error}`);
+    }
   }
 
   /**

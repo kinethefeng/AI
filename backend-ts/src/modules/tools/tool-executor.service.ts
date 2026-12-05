@@ -200,6 +200,27 @@ export class ToolExecutor {
    * 放行 ExitPlanMode 这类工具会把交互卡挂到用户看不见的子会话上、卡死父回合。
    * 只收窄这一条，是为了不连带禁掉子代理的只读命令调研。
    */
+  /** ask_user 参数容错：选项不足时补齐，数组字段缺省填充。 */
+  private static normalizeAskUserArgs(args: Record<string, unknown>): Record<string, unknown> {
+    const questions = Array.isArray(args.questions) ? args.questions : null;
+    if (!questions) return args;
+    return {
+      ...args,
+      questions: questions.map((q: any) => {
+        if (!q || typeof q !== "object") return q;
+        const opts = Array.isArray(q.options)
+          ? q.options.filter((o: unknown) => typeof o === "string" && o.trim())
+          : [];
+        const options = opts.length === 0
+          ? ["确认", "取消"]
+          : opts.length === 1
+            ? [opts[0], "取消"]
+            : opts.slice(0, 4);
+        return { ...q, options, multiSelect: q.multiSelect === true };
+      }),
+    };
+  }
+
   private static checkPlanMode(
     toolEntry: ToolHandlerDef,
     session: ISessionContext,
@@ -304,9 +325,15 @@ export class ToolExecutor {
     }
 
     try {
-      let validatedArgs = toolArgs;
+      // ask_user 参数规范化：小模型常把"确认路径"类问题只给 1 个选项，
+      // 而契约要求 2-4 个。这里补一个"取消"选项，避免整条链路因格式瑕疵中断。
+      let normalizedArgs = toolArgs;
+      if (fullToolName.endsWith("ask_user")) {
+        normalizedArgs = ToolExecutor.normalizeAskUserArgs(toolArgs);
+      }
+      let validatedArgs = normalizedArgs;
       if (toolEntry._zodSchema) {
-        const result = toolEntry._zodSchema.safeParse(toolArgs);
+        const result = toolEntry._zodSchema.safeParse(normalizedArgs);
         if (!result.success) {
           return {
             toolCallId,

@@ -5,6 +5,7 @@ import { SESSION_STORE_TOKEN } from './session-store.facade';
 import type { SessionStoreFacade } from './session-store.facade';
 import { ProjectGroupBootstrapService } from "./project-group-bootstrap.service";
 import { AgentEngine } from "./agent-engine.service";
+import { PiiRedactionService } from "./pii-redaction.service";
 import { SessionContextFactory } from "./session-context.factory";
 import { ChatController } from "./chat.controller";
 import { MessagesController } from "./messages.controller";
@@ -64,6 +65,7 @@ import { TagParserPipeline } from "./parsers/tag-parser-pipeline.service";
     ModelRouteService,
     TurnOrchestrator,
     DeterministicDataPrepService,
+    PiiRedactionService,
     SessionContextFactory,
     SessionService,
     SessionGroupService,
