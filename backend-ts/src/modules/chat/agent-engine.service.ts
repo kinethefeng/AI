@@ -59,6 +59,7 @@ import { beginStep, type StepHandle } from "./step-recorder";
 import { buildRouteDebugSnapshot } from "./model-route-debug";
 import { resolvePreflightMaxTokens } from "../llm-core/utils/output-budget.util";
 import { EventBusService } from "../../common/events/event-bus.service";
+import { AskService } from "../../common/services/ask.service";
 import { TurnReminderRegistry } from "../plugins/turn-reminders/turn-reminder.registry";
 import { PluginManager } from "../plugins/plugin.manager";
 import {
@@ -187,6 +188,9 @@ export class AgentEngine {
     /** 确定性数据准备（云端决策/本地执行）；缺省时回退原有 LLM data-prep。 */
     @Optional()
     private readonly deterministicDataPrep?: DeterministicDataPrepService,
+    /** 统一交互层：清洗完成后询问用户保存位置。 */
+    @Optional()
+    private readonly askService?: AskService,
   ) {}
 
   /**
@@ -1653,12 +1657,22 @@ export class AgentEngine {
         // 数据清洗 MVP：用户明确要求把整理结果放到桌面时，确定性交付清洗产物，
         // 不依赖本地 7B 是否愿意调用 py_file_copy（实测常失败）。
         if (dataRoute && routeActive && !loopError) {
-          await this.deliverDataPrepArtifact(
-            sessionContext,
-            turnRouter,
-            turnId,
-            deterministicPrepTarget,
-          );
+          // 用户没有明确指定目标文件名时才询问保存位置；已指定则沿用原确定性交付。
+          if (deterministicPrepTarget) {
+            await this.deliverDataPrepArtifact(
+              sessionContext,
+              turnRouter,
+              turnId,
+              deterministicPrepTarget,
+            );
+          } else {
+            await this.deliverDataPrepArtifactWithAsk(
+              sessionContext,
+              turnRouter,
+              turnId,
+              abortSignal,
+            );
+          }
         }
 
         // 保存结束信息到 Turn 级别 metadata。
@@ -1943,6 +1957,89 @@ export class AgentEngine {
         content: [{ type: "text", text: content }],
       } as Message,
     ]);
+  }
+
+  /**
+   * 数据清洗：用户未指定保存位置时，先弹交互卡片询问，再按答案落盘。
+   * 复用统一 AskService（前端卡片常驻自定义输入框，可直接填绝对路径）。
+   */
+  private async deliverDataPrepArtifactWithAsk(
+    sessionContext: ISessionContext,
+    router: TurnModelRouter,
+    turnId: string,
+    abortSignal?: AbortSignal,
+  ): Promise<void> {
+    if (!this.askService) return;
+    try {
+      const artifact = router.getCleanedArtifact();
+      if (!artifact) return;
+
+      const workspace = sessionContext.getWorkspacePath?.();
+      if (!workspace) return;
+      const source = path.resolve(workspace, artifact.sourcePath);
+      if (!fs.existsSync(source)) return;
+
+      const home = os.homedir();
+      const desktop = path.join(home, "Desktop");
+      const documents = path.join(home, "Documents");
+      const answers = await this.askService.ask(
+        sessionContext as any,
+        {
+          kind: "ask",
+          cardKind: "question",
+          title: "清洗完成 · 选择保存位置",
+          questions: [
+            {
+              id: "saveDir",
+              question: "清洗完成的文档要保存在哪里？",
+              detail: "可点选常用目录，或直接在下方输入框填写完整路径（相对路径按用户主目录解析）。",
+              options: [
+                { label: "桌面", description: desktop },
+                { label: "文档", description: documents },
+              ],
+            },
+          ],
+        },
+        abortSignal,
+      );
+
+      const answer = answers[0];
+      if (!answer) return;
+      const custom = answer.custom?.trim();
+      let targetDir: string;
+      if (custom) {
+        const expanded = custom.startsWith("~") ? path.join(home, custom.slice(1)) : custom;
+        targetDir = path.resolve(expanded);
+      } else {
+        const selected = answer.selected?.[0];
+        if (selected === "文档") targetDir = documents;
+        else if (selected === "桌面") targetDir = desktop;
+        else targetDir = desktop;
+      }
+
+      await fs.promises.mkdir(targetDir, { recursive: true });
+      const target = path.join(targetDir, artifact.defaultName);
+      await fs.promises.copyFile(source, target);
+      const bytes = fs.statSync(target).size;
+      router.recordDelivery(target, bytes);
+
+      await this.appendFallbackAssistantMessage(
+        sessionContext,
+        `清洗完成，文档已保存到：${target}（${bytes} 字节）。原始素材未改动。`,
+        { origin: "local_data_preparer", finishReason: "stop", turnId },
+      );
+      this.logger.log(`[DATA-PREP] ask-delivered ${source} -> ${target} (${bytes} bytes)`);
+    } catch (error: any) {
+      if (error?.name === "AskDeniedError") {
+        await this.appendFallbackAssistantMessage(
+          sessionContext,
+          "已取消保存。清洗产物仍保留在会话工作区，可随时再次要求保存。",
+          { origin: "local_data_preparer", finishReason: "stop", turnId },
+        );
+        return;
+      }
+      this.logger.warn(`[DATA-PREP] ask-based delivery failed: ${error?.message ?? error}`);
+    }
   }
 
   /** 数据清洗 MVP：把本地清洗产物确定性复制到用户指定的桌面文件名。 */

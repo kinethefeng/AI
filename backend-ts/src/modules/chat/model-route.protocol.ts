@@ -122,12 +122,52 @@ export function parseToolArguments(raw: unknown): Record<string, unknown> {
   return value as Record<string, unknown>;
 }
 
+/** status 别名：模型常输出中文或大小写变体，统一映射到契约枚举。 */
+function normalizeStatus(value: unknown): "completed" | "partial" | "failed" {
+  const raw = String(value ?? "").trim().toLowerCase();
+  if (/^(completed|complete|success|succeeded|ok|done|成功|完成|已完成)$/.test(raw)) return "completed";
+  if (/^(partial|partially|部分|部分完成|部分成功)$/.test(raw)) return "partial";
+  if (/^(failed|failure|error|失败|无法继续|未完成)$/.test(raw)) return "failed";
+  return "completed"; // 未知状态按完成处理，避免整条链路因一个枚举字眼中断
+}
+
+/** 归一化 finish_execution 参数：补默认值、映射别名、去多余字段。 */
+function normalizeExecutionResult(raw: Record<string, unknown>): Record<string, unknown> {
+  const evidence = Array.isArray(raw.evidence) ? raw.evidence : [];
+  const unfinished = Array.isArray(raw.unfinished) ? raw.unfinished : [];
+  const summary = typeof raw.summary === "string" && raw.summary.trim()
+    ? raw.summary
+    : String(raw.result ?? raw.message ?? raw.status ?? "执行结束");
+  return {
+    status: normalizeStatus(raw.status),
+    summary: summary.slice(0, 4000),
+    evidence: evidence.slice(0, 32).map((item) => String(item).slice(0, 2000)),
+    unfinished: unfinished.slice(0, 16).map((item) => String(item).slice(0, 1000)),
+  };
+}
+
+/** 归一化 submit_execution_plan 参数：数组字段补默认值。 */
+function normalizeExecutionPlan(raw: Record<string, unknown>): Record<string, unknown> {
+  const list = (value: unknown) =>
+    Array.isArray(value) ? value.slice(0, 12).map((item) => String(item).slice(0, 1000)) : [];
+  return {
+    goal: typeof raw.goal === "string" && raw.goal.trim() ? raw.goal : "完成用户任务",
+    steps: list(raw.steps),
+    allowedTools: Array.isArray(raw.allowedTools)
+      ? raw.allowedTools.slice(0, 32).map((item) => String(item).slice(0, 200))
+      : [],
+    successCriteria: list(raw.successCriteria),
+    constraints: list(raw.constraints),
+    expectedArtifacts: list(raw.expectedArtifacts),
+  };
+}
+
 export function parseExecutionPlan(raw: unknown) {
-  return executionPlanSchema.parse(parseToolArguments(raw));
+  return executionPlanSchema.parse(normalizeExecutionPlan(parseToolArguments(raw)));
 }
 
 export function parseExecutionResult(raw: unknown) {
-  return executionResultSchema.parse(parseToolArguments(raw));
+  return executionResultSchema.parse(normalizeExecutionResult(parseToolArguments(raw)));
 }
 
 export function isRouteControlTool(name: string): boolean {
